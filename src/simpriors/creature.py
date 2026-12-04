@@ -124,25 +124,43 @@ def gait_targets(p: dict[str, float], t: float) -> np.ndarray:
     return np.array(out)
 
 
-def simulate(x, phys: Physics = NATURAL) -> tuple[float, bool]:
-    """returns (forward distance in m, ok). ok is False if the sim blew up.
+# contact dynamics make a single rollout chaotic: a 1e-6 change in params can
+# move the score by over 0.5 m. the score is therefore the mean over a fixed
+# set of small initial torso velocity kicks. still deterministic.
+N_INIT = 4
+_rng = np.random.default_rng(0)
+INIT_KICKS = np.c_[_rng.normal(0, 0.02, (N_INIT, 3)), _rng.normal(0, 0.05, (N_INIT, 3))]
 
-    if the torso falls over, the episode stops there and the distance at
-    that moment is the score (like the healthy check in gym ant).
-    """
+
+def rollout(x, phys: Physics = NATURAL, kick=None) -> tuple[float, bool]:
+    """one rollout. returns (forward distance in m, ok). ok is False if the
+    sim blew up. if the torso falls over, the episode stops there and any
+    forward progress is forfeited (score min(distance, 0)). without this rule
+    cma-es found tall bodies that walk ~1.6 s then tip forward for ~1.1 m."""
     x = np.clip(np.asarray(x, dtype=float), LO, HI)
     model = mujoco.MjModel.from_xml_string(build_xml(x, phys))
     data = mujoco.MjData(model)
+    if kick is not None:
+        data.qvel[:6] = kick
     p = to_dict(x)
     x0 = float(data.qpos[0])
     n = int(round(phys.sim_time / phys.timestep))
+    fell = False
     for i in range(n):
         data.ctrl[:] = gait_targets(p, i * phys.timestep)
         mujoco.mj_step(model, data)
         if data.xmat[1][8] < MIN_UPRIGHT:
+            fell = True
             break
     q = data.qpos
     ok = bool(np.all(np.isfinite(q))) and abs(q[2]) < 5.0 and abs(q[0]) < 50.0
     if not ok:
         return 0.0, False
-    return float(q[0] - x0), True
+    d = float(q[0] - x0)
+    return (min(d, 0.0) if fell else d), True
+
+
+def simulate(x, phys: Physics = NATURAL) -> tuple[float, bool]:
+    """the fitness: mean forward distance over the fixed initial kicks."""
+    rs = [rollout(x, phys, k) for k in INIT_KICKS]
+    return float(np.mean([r[0] for r in rs])), all(r[1] for r in rs)
