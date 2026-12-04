@@ -1,0 +1,25 @@
+[project]
+name = "simpriors"
+version = "0.0.1"
+description = "counterfactual simulators to separate llm priors from feedback use"
+requires-python = ">=3.11,<3.14"
+dependencies = ["numpy>=1.26", "mujoco>=3.1", "cma>=3.3"]
+
+[project.optional-dependencies]
+# apple silicon: local llm sampling
+mlx = ["mlx-lm>=0.28"]
+plot = ["matplotlib>=3.8"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simpriors"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
