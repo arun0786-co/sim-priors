@@ -21,7 +21,7 @@ how this design differs from Gideoni and Oved: both ask whether the loop beats s
 
 ## remaining gap
 
-a controlled priors-versus-feedback decomposition in a physical simulator where priors can be switched off. the review rates novelty as medium and the area as crowded (ranked 6 of 8 ideas).
+a controlled priors-versus-feedback decomposition in a physical simulator where priors can be switched off. an ideas review kept outside this repo (`~/RESEARCH/ideas-review.md`, section 5) rates novelty as medium and the area as crowded (ranked 6 of 8 ideas).
 
 ## setup
 
