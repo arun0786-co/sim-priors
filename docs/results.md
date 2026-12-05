@@ -80,4 +80,20 @@ so typical designs rank about the same at the finer step, but an optimizer can f
 
 ## 3. llm arms
 
-see the section below once it ran. pipeline smoke test (not a result): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
+did not run. the pilot (`scripts/run_llm.py`: Qwen2.5-Coder-1.5B-Instruct on mps, 100 calls x 2 seeds x 3 llm arms x 2 versions, 38 min cap) is a heavy job and needs the shared heavy lock. on 2026-12-05 a wait script polled the lock from 10:02 to 11:34 ist. the lock directory had been held since 05:07 by another job and was never released in that window, so the run was skipped as the compute rules require. no llm numbers exist yet, so the kill criterion (cma-es matches or beats every llm arm in both versions) cannot be applied.
+
+to run it later: `/path/to/wait-for-lock && .venv/bin/python scripts/run_llm.py --max-minutes 38`, output in `results/llm_pilot.json`, then `scripts/plot.py`.
+
+pipeline smoke test (not a result): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
+
+## what did not run
+
+- llm arms (iid, hill, shuffled): heavy lock unavailable for 90 min, see section 3.
+- the review's 7-8b model and api model arms: not attempted (7b is heavy; no paid apis).
+- shinkaevolve arm: out of scope for the pilot.
+
+## next steps
+
+1. move the main runs to dt 0.0005 or 0.001 (or rescore final bests at a fine step), then rerun the baselines. at dt 0.002 cma-es can exploit integration error in the natural version.
+2. run the llm pilot when the heavy lock is free, then apply the kill criterion.
+3. if the 1.5b model loses to cma-es everywhere, rerun the llm arms with a 7b 4-bit model before killing, since a small model losing is weak evidence.
