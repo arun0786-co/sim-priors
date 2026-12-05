@@ -37,6 +37,7 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 ```sh
 .venv/bin/python -m pytest -q                 # tests
 .venv/bin/python scripts/physics_transfer.py  # does altered physics reorder designs? (~20 s cpu)
+.venv/bin/python scripts/timestep_check.py    # are top scores integration artifacts? (~50 s cpu)
 .venv/bin/python scripts/run_baselines.py     # random and cma-es, 500 calls x 5 seeds x 2 versions (~5 min cpu)
 .venv/bin/python scripts/run_llm.py           # llm arms, 100 calls x 2 seeds (mps, heavy)
 .venv/bin/python scripts/plot.py              # figures in docs/figs and the summary table
@@ -57,4 +58,4 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 
 ## status
 
-pilot stage. see `docs/results.md`.
+pilot stage. done: physics transfer check, random and cma-es at 500 calls x 5 seeds, timestep check. the llm pilot has not run yet (the shared heavy lock was busy). the timestep check showed that at dt 0.002 cma-es can exploit integration error, so the step size needs fixing before main runs. details in `docs/results.md`.
