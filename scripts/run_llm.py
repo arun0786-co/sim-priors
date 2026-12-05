@@ -47,6 +47,7 @@ def dump():
                      "tokens_at_call": arm.trace.tokens})
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     json.dump({"model": a.model, "budget": a.budget, "batch": a.batch,
+               "timestep": arms[0].task.physics.timestep,
                "temperature": a.temperature, "wall_s": round(time.time() - t0),
                "stopped_early": stopped, "runs": runs}, open(a.out, "w"))
     return runs
