@@ -6,13 +6,25 @@ also returns token counts (prompt + completion) per completion.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+
+def local_path(model: str) -> str:
+    """use the one cached snapshot directly when the hub cache has no refs
+    (e.g. a copied cache), so offline loads still work."""
+    if Path(model).exists():
+        return model
+    snaps = Path.home() / ".cache/huggingface/hub" / f"models--{model.replace('/', '--')}" / "snapshots"
+    found = sorted(snaps.glob("*/config.json")) if snaps.exists() else []
+    return str(found[0].parent) if len(found) == 1 else model
+
 
 class MLXSampler:
     def __init__(self, model: str):
         from mlx_lm import load
 
         self.name = model
-        self.model, self.tokenizer = load(model)
+        self.model, self.tokenizer = load(local_path(model))
 
     def encode(self, msgs: list[dict]) -> list[int]:
         return self.tokenizer.apply_chat_template(msgs, add_generation_prompt=True)
