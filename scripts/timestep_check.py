@@ -27,10 +27,13 @@ def ranks(v):
 
 
 out = {"random": {}, "outlier": {}}
+OLD_DT = 0.002  # the step used before the switch to 0.0005; this script compares against it
 t = make_task("natural")
+t.physics = dataclasses.replace(t.physics, timestep=OLD_DT)
 lo, hi = t.lo, t.hi
 rng = np.random.default_rng(7)
-for name, base in [("earth", C.NATURAL), ("altered", C.ALTERED)]:
+for name, base in [("earth", dataclasses.replace(C.NATURAL, timestep=OLD_DT)),
+                   ("altered", dataclasses.replace(C.ALTERED, timestep=OLD_DT))]:
     X = lo + rng.random((200, len(lo))) * (hi - lo)
     a = np.array([score(x, base) for x in X])
     b = np.array([score(x, dataclasses.replace(base, timestep=0.0005)) for x in X])
