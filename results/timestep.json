@@ -1,0 +1,25 @@
+{
+ "random": {
+  "earth": {
+   "spearman": 0.877,
+   "max_dt002": 0.914,
+   "max_dt0005": 0.525,
+   "top20_overlap": 16
+  },
+  "altered": {
+   "spearman": 0.787,
+   "max_dt002": 0.25,
+   "max_dt0005": 0.263,
+   "top20_overlap": 12
+  }
+ },
+ "outlier": {
+  "score_dt002": 4.331,
+  "dt0.002_condim3": 4.331,
+  "dt0.002_condim6": 2.168,
+  "dt0.001_condim3": 3.032,
+  "dt0.001_condim6": 2.363,
+  "dt0.0005_condim3": 0.861,
+  "dt0.0005_condim6": 0.728
+ }
+}
