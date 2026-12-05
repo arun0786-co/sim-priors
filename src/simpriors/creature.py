@@ -49,7 +49,9 @@ class Physics:
     gravity: float = 9.81
     friction: float = 1.0
     sim_time: float = 2.0
-    timestep: float = 0.002
+    # 0.0005, not 0.002: at 0.002 cma-es found designs that exploit integration
+    # error (4.33 m at 0.002, 0.86 m at 0.0005; scripts/timestep_check.py)
+    timestep: float = 0.0005
 
 
 NATURAL = Physics()
