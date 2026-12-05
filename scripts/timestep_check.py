@@ -2,7 +2,8 @@
 
 1. 200 random designs per physics setting: rank agreement of scores at dt 0.002
    (used everywhere) vs dt 0.0005.
-2. the cma-es outlier (sigma0 0.2, seed 3, natural, 500 calls): its score at
+2. the cma-es outlier (sigma0 0.2, seed 3, natural, 500 calls; the best is call 505,
+   in the last generation, which crosses the cap): its score at
    dt 0.002, 0.001, 0.0005 and with condim 3 vs 6.
 """
 
