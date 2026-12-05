@@ -51,7 +51,32 @@ sigma0 was fixed at 0.3 before this run and is kept, to avoid tuning on the resu
 | 0.5 | 0.872 1.049 1.040 2.932 0.974 (mean 1.373) | 0.401 0.343 0.290 0.320 0.664 (mean 0.404) |
 | 0.2 | 0.954 1.273 3.342 0.940 1.018 (mean 1.505) | 0.644 0.252 0.407 0.427 0.451 (mean 0.436) |
 
-the 3 to 4 m outliers: rerunning sigma0 0.2 with cma seed 3 found a design at 4.33 m in 2 s (short legs 0.093 + 0.053 m, leg radius 0.01, 0.63 m torso, 4.44 Hz, small amplitudes). it stays upright (torso height 0.16 to 0.24 m) in all 4 kicked rollouts with peak forward speed ~3.4 to 3.9 m/s. that is fast for this body and may be a contact or friction artifact ("skating" on thin capsules). not verified either way; see next steps.
+the 3 to 4 m outliers: rerunning sigma0 0.2 with cma seed 3 found a design at 4.33 m in 2 s (short legs 0.093 + 0.053 m, leg radius 0.01, 0.63 m torso, 4.44 Hz, small amplitudes). it stays upright (torso height 0.16 to 0.24 m) in all 4 kicked rollouts with peak forward speed ~3.4 to 3.9 m/s. that is fast for this body and may be a contact or friction artifact ("skating" on thin capsules). checked in the timestep section below: it is mostly an integration artifact.
+
+### timestep check: are high scores integration artifacts?
+
+```sh
+.venv/bin/python scripts/timestep_check.py   # ~50 s cpu
+```
+
+`results/timestep.json`. all runs above use dt 0.002 s, condim 3.
+
+200 random designs per physics setting, rescored at dt 0.0005:
+
+| physics | spearman dt 0.002 vs 0.0005 | max at 0.002 | max at 0.0005 | top 20 overlap |
+|---|---|---|---|---|
+| earth | 0.877 | 0.914 | 0.525 | 16 / 20 |
+| altered | 0.787 | 0.250 | 0.263 | 12 / 20 |
+
+the 4.33 m cma-es outlier (sigma0 0.2, seed 3, natural):
+
+| dt | condim 3 | condim 6 |
+|---|---|---|
+| 0.002 | 4.331 | 2.168 |
+| 0.001 | 3.032 | 2.363 |
+| 0.0005 | 0.861 | 0.728 |
+
+so typical designs rank about the same at the finer step, but an optimizer can find designs that exploit integration error at dt 0.002: the outlier loses 80% of its distance at dt 0.0005. the best natural random-design score also drops (0.914 to 0.525). the comparisons in this file are still between arms on the same simulator, so they are fair to each other, but "best design" in the natural version partly rewards exploiting the integrator. fix before the main runs: dt 0.0005 or 0.001, or rescore every arm's final best at a fine step and report both.
 
 ## 3. llm arms
 
