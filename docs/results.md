@@ -1,0 +1,58 @@
+# results
+
+all numbers here are pilot numbers. machine: shared 24 GB apple silicon mac, mujoco 4.1.0, cma 4.6.0, python 3.12.
+
+## 1. does altered physics reorder designs?
+
+```sh
+.venv/bin/python scripts/physics_transfer.py   # 400 random designs, seed 1
+```
+
+`results/transfer.json`:
+
+| | value |
+|---|---|
+| spearman, natural vs altered physics (gravity 1.62, friction 0.3) | 0.005 |
+| mean percentile in altered of the natural top 10% | 0.49 |
+| natural score quantiles (min, median, 90%, max), m | -0.791, 0.000, 0.257, 0.644 |
+| altered score quantiles, m | -0.286, -0.002, 0.082, 0.303 |
+
+so the counterfactual physics is a different problem: knowing what walks on earth does not predict what moves here. this alone does not show that "intuitive" designs are bad in the counterfactual task, only that they are no better than random.
+
+## 2. non-llm arms, 500 calls x 5 seeds
+
+```sh
+.venv/bin/python scripts/run_baselines.py   # ~215 s cpu total, ~25 ms per call
+.venv/bin/python scripts/plot.py
+```
+
+`results/baselines.json`, `docs/figs/best_vs_calls.png`. best-so-far distance in metres, mean (sd) over 5 seeds:
+
+| version | arm | best at 500 | best at 100 | mean best-so-far over first 100 calls |
+|---|---|---|---|---|
+| natural | random | 0.891 (0.249) | 0.697 | 0.507 |
+| natural | cma-es | 1.000 (0.046) | 0.727 | 0.589 |
+| counterfactual | random | 0.299 (0.076) | 0.213 | 0.164 |
+| counterfactual | cma-es | 0.630 (0.131) | 0.261 | 0.202 |
+
+per seed best at 500: natural random 0.697, 0.644, 1.248, 1.135, 0.732; natural cma 1.040, 0.982, 0.917, 1.036, 1.025; counterfactual random 0.424, 0.233, 0.259, 0.346, 0.230; counterfactual cma 0.634, 0.685, 0.625, 0.805, 0.401. no sim blowups in any run.
+
+sanity check (does the creature walk, do random and cma-es separate):
+- the creature walks: cma-es's last 100 proposals have median scores of 0.29 to 0.89 m per seed in natural, while random's median proposal scores 0.00 m (most random designs fall or shuffle in place).
+- counterfactual: cma-es beats random clearly (0.63 vs 0.30, every cma seed above every random seed but one).
+- natural: separation is weak on best-of-500. cma-es wins on mean and is far less variable, but one random seed (1.248) beats every cma seed. the landscape has rare high peaks that random sampling sometimes hits.
+
+### cma-es step size check (not used for the table above)
+
+sigma0 was fixed at 0.3 before this run and is kept, to avoid tuning on the results. a side check with the scratch script `cmatune.py` (same setup, no maxfevals cap inside cma):
+
+| sigma0 | natural best at 500, 5 seeds | counterfactual |
+|---|---|---|
+| 0.5 | 0.872 1.049 1.040 2.932 0.974 (mean 1.373) | 0.401 0.343 0.290 0.320 0.664 (mean 0.404) |
+| 0.2 | 0.954 1.273 3.342 0.940 1.018 (mean 1.505) | 0.644 0.252 0.407 0.427 0.451 (mean 0.436) |
+
+the 3 to 4 m outliers: rerunning sigma0 0.2 with cma seed 3 found a design at 4.33 m in 2 s (short legs 0.093 + 0.053 m, leg radius 0.01, 0.63 m torso, 4.44 Hz, small amplitudes). it stays upright (torso height 0.16 to 0.24 m) in all 4 kicked rollouts with peak forward speed ~3.4 to 3.9 m/s. that is fast for this body and may be a contact or friction artifact ("skating" on thin capsules). not verified either way; see next steps.
+
+## 3. llm arms
+
+see the section below once it ran. pipeline smoke test (not a result): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
