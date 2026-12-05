@@ -100,3 +100,10 @@ def test_hill_prompt_shows_best_first():
     text = hill_prompt(v, hist, k=2)[1]["content"]
     assert text.index("score 0.900") < text.index("score 0.500")
     assert "score 0.100" not in text
+
+
+def test_local_path_passthrough(tmp_path):
+    from simpriors.sampler import local_path
+
+    assert local_path("nobody/no-such-model") == "nobody/no-such-model"
+    assert local_path(str(tmp_path)) == str(tmp_path)
