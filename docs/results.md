@@ -44,14 +44,14 @@ sanity check (does the creature walk, do random and cma-es separate):
 
 ### cma-es step size check (not used for the table above)
 
-sigma0 was fixed at 0.3 before this run and is kept, to avoid tuning on the results. a side check with the scratch script `cmatune.py` (same setup, no maxfevals cap inside cma):
+sigma0 was fixed at 0.3 before this run and is kept, to avoid tuning on the results. a side check with a scratch script `cmatune.py` (same setup, no maxfevals cap inside cma). the script and its output are not in this repo; only the sigma0 0.2 natural entry 3.342 was rerun (see below), the rest are unverified:
 
 | sigma0 | natural best at 500, 5 seeds | counterfactual |
 |---|---|---|
 | 0.5 | 0.872 1.049 1.040 2.932 0.974 (mean 1.373) | 0.401 0.343 0.290 0.320 0.664 (mean 0.404) |
 | 0.2 | 0.954 1.273 3.342 0.940 1.018 (mean 1.505) | 0.644 0.252 0.407 0.427 0.451 (mean 0.436) |
 
-the 3 to 4 m outliers: rerunning sigma0 0.2 with cma seed 3 found a design at 4.33 m in 2 s (short legs 0.093 + 0.053 m, leg radius 0.01, 0.63 m torso, 4.44 Hz, small amplitudes). it stays upright (torso height 0.16 to 0.24 m) in all 4 kicked rollouts with peak forward speed ~3.4 to 3.9 m/s. that is fast for this body and may be a contact or friction artifact ("skating" on thin capsules). checked in the timestep section below: it is mostly an integration artifact.
+the 3 to 4 m outliers: rerunning sigma0 0.2 with cma seed 3 found a design at 4.33 m (score in `results/timestep.json`, from `scripts/timestep_check.py`). a rerun of that search on 2026-12-05 shows the 4.33 m design is call 505, in the generation that crosses the 500-call cap; the best within 500 calls is 3.342, which matches the table entry for that seed. the design details that follow come from an interactive check whose output was not saved, so they are unverified: short legs 0.093 + 0.053 m, leg radius 0.01, 0.63 m torso, 4.44 Hz, small amplitudes. it stays upright (torso height 0.16 to 0.24 m) in all 4 kicked rollouts with peak forward speed ~3.4 to 3.9 m/s. that is fast for this body and may be a contact or friction artifact ("skating" on thin capsules). checked in the timestep section below: it is mostly an integration artifact.
 
 ### timestep check: are high scores integration artifacts?
 
@@ -84,7 +84,7 @@ did not run. the pilot (`scripts/run_llm.py`: Qwen2.5-Coder-1.5B-Instruct on mps
 
 to run it later: check `memory_pressure | tail -1` (over 35% free), take the shared heavy lock, then `.venv/bin/python scripts/run_llm.py --max-minutes 38` and release the lock. output in `results/llm_pilot.json`, then `scripts/plot.py`.
 
-pipeline smoke test (not a result): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
+pipeline smoke test (not a result; scratch script, output not saved, unverified): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
 
 ## what did not run
 
