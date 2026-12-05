@@ -39,7 +39,7 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 .venv/bin/python scripts/physics_transfer.py  # does altered physics reorder designs? (~20 s cpu)
 .venv/bin/python scripts/timestep_check.py    # are top scores integration artifacts? (~50 s cpu)
 .venv/bin/python scripts/run_baselines.py     # random and cma-es, 500 calls x 5 seeds x 2 versions (~5 min cpu)
-.venv/bin/python scripts/run_llm.py           # llm arms, 100 calls x 2 seeds (mps, heavy)
+.venv/bin/python scripts/run_llm.py           # llm arms, 100 calls x 2 seeds (mlx gpu, heavy, ~165 s per round, 38 min cap)
 .venv/bin/python scripts/plot.py              # figures in docs/figs and the summary table
 ```
 
@@ -58,4 +58,4 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 
 ## status
 
-pilot stage. done: physics transfer check, random and cma-es at 500 calls x 5 seeds, timestep check. the llm pilot has not run yet (the shared heavy lock was busy). the timestep check showed that at dt 0.002 cma-es can exploit integration error, so the step size needs fixing before main runs. details in `docs/results.md`.
+pilot stage. the sim runs at dt 0.0005 (at dt 0.002 cma-es exploited integration error). done: physics transfer check, timestep check, random and cma-es at 500 calls x 5 seeds, and an llm pilot (Qwen2.5-Coder-1.5B, 2 seeds) that hit its 38 min cap at 80 of 100 calls. at 79 calls, real-feedback hill beats shuffled feedback by 0.19 m in the counterfactual version and by only 0.07 m in the natural one, and it beats cma-es in both, so the kill criterion is not met. 2 seeds and a 1.5b model are weak evidence; at matched tokens hill has no clear edge over iid sampling. details in `docs/results.md`.
