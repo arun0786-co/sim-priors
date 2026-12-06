@@ -8,3 +8,4 @@ results/raw/
 *.safetensors
 *.npz
 .bridge/
+*.state.json
