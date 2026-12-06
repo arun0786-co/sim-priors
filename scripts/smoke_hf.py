@@ -33,6 +33,10 @@ for i in ids:
         lg = s.model(torch.tensor([i]).cuda()).logits
     print(f"prompt {len(i)} tokens, logits finite {bool(torch.isfinite(lg).all())}, "
           f"max abs {lg.abs().max().item():.1f}", flush=True)
+    del lg
+torch.cuda.empty_cache()
+print(f"score budget {s.score_budget / 1e9:.2f} GB, batches for 4 base + 4 hill prompts: "
+      f"{s.batches([len(ids[0])] * 4 + [len(ids[1])] * 4, a.gen_batch)}", flush=True)
 for v in ("natural", "counterfactual"):
     view = make_task(v).view
     ps = [prompts[0 if v == "natural" else 2]] * (a.n // 4) + [prompts[1 if v == "natural" else 3]] * (a.n // 4)
