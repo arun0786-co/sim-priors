@@ -1,6 +1,6 @@
 # results
 
-all numbers here are pilot numbers. machine: shared 24 GB apple silicon mac, mujoco 4.1.0, cma 4.6.0, python 3.12.
+all numbers here are pilot numbers. sections 1 to 3: shared 24 GB apple silicon mac, mujoco 4.1.0, cma 4.6.0, python 3.12. section 4: ada cluster (2080 ti gpus, cpu nodes).
 
 ## 1. does altered physics reorder designs?
 
@@ -129,7 +129,7 @@ what this shows, with 2 seeds per cell:
 
 ### kill criterion
 
-criterion (docs/plan.md): drop if cma-es matches or beats every llm arm in both versions at equal sim calls. at 79 calls cma-es (0.556 natural, 0.206 counterfactual) is beaten by hill in both versions (0.911, 0.422) and by shuffled in natural. not killed by this criterion. caveats: 2 llm seeds; the comparison is at 79 calls, not the planned 100; cma-es with sigma0 0.3 is weak this early (random is ahead of it at 79 calls in natural), so "beats cma-es" here is a low bar; and at matched tokens hill has no clear edge over iid.
+criterion (docs/plan.md): drop if cma-es matches or beats every llm arm in both versions at equal sim calls. at 79 calls cma-es (0.556 natural, 0.206 counterfactual) is beaten by hill in both versions (0.911, 0.422) and by shuffled in natural. not killed by this criterion (superseded by section 4, where the frozen tuned cma-es meets it for the 7b). caveats: 2 llm seeds; the comparison is at 79 calls, not the planned 100; cma-es with sigma0 0.3 is weak this early (random is ahead of it at 79 calls in natural), so "beats cma-es" here is a low bar; and at matched tokens hill has no clear edge over iid.
 
 ### why the earlier `results/llm_pilot.json` had only 5 calls per run
 
@@ -137,14 +137,123 @@ an earlier launch at 13:21 (scratchpad `llm.log`) printed the model load and rou
 
 pipeline smoke test (not a result; scratch script, output not saved, unverified): `Qwen/Qwen2.5-0.5B-Instruct` on mlx cpu, 4 base prompts per version, temperature 0.8: 8 of 8 completions parsed, 512 to 638 tokens per completion including the prompt, about 9 s per completion on cpu.
 
+## 4. ada runs: llm arms on cuda, 5 seeds, 100 calls (2026-12-06)
+
+everything in this section ran on the ada cluster (account research, partition u22): llm arms on one RTX 2080 Ti per job, mujoco on the same job's cpus, shared env `/home2/arun0786/envs/research` (torch 2.14.1+cu126, transformers 5.22.1, bitsandbytes 0.50.2, mujoco 4.1.0, cma 4.6.0). still pilot scale: 5 seeds per llm cell.
+
+mlx does not run on cuda, so the llm arms use the transformers backend (`--backend hf`, fp16, same prompts, parser, temperature 0.8, top-p 0.95, 5 proposals per round, 320 new tokens). sampling differs from mlx, so these runs do not reproduce the mlx pilot draw for draw. all llm arms were rerun here and only the ada numbers are compared with each other.
+
+### runs
+
+| what | job | node | wall | output |
+|---|---|---|---|---|
+| bitsandbytes into shared env, 1.5b download | 118042 | gnode007 (cpu) | ~5 min | 7b download in this job failed, see below |
+| fp16 smoke, 1.5b (logits finite, 147/148 parsed) | 118074 | gnode045 | ~2 min | log only |
+| cma-es tuning grid on natural, then 500-call baselines | 118049 | gnode008 (cpu) | 2 h, hit time limit | `results/cma_tune.json` (tuning done in 1594 s); baselines cut |
+| random, cma (sigma0 0.3), tuned cma, 20 seeds x 100 calls | 118538 | gnode006 (cpu, 4 workers) | 19 min 52 s | `results/baselines_20seeds.json` |
+| Qwen2.5-Coder-1.5B-Instruct, fp16, all 30 runs | 118103 | gnode043 | 2248 s | `results/llm_ada_1p5b.json` |
+| 7b 4-bit, natural shuffled | 118520 | gnode043 | 55 min (2766 s run) | `results/llm_ada_7b_natural_shuffled.json` |
+| 7b 4-bit, counterfactual iid + hill | 118523 | gnode046 | 1 h 17 min (4135 s run) | `results/llm_ada_7b_counterfactual_iid_hill.json` |
+| 7b 4-bit, counterfactual shuffled | 118525 | gnode046 | 48 min (2460 s run) | `results/llm_ada_7b_counterfactual_shuffled.json` |
+| 7b 4-bit, natural iid + hill | 118571 | gnode043 | 1 h 27 min (4362 s run) | `results/llm_ada_7b_natural_iid_hill.json` |
+
+every run reached 100 calls with no early stop. parse failures: at most 2 per run (natural iid), 0 in every hill and shuffled run. `scripts/run_llm.py --resume` saves state after each round, but no run needed it.
+
+7b model: `unsloth/Qwen2.5-Coder-7B-Instruct-bnb-4bit` (prequantized bitsandbytes nf4, 5.5 GB download, 5.55 GB on the gpu after load, fp16 compute). home on ada had too little free space for it, so `jobs/llm_scratch.sh` downloads it to node-local `/scratch` per job (329 to 692 s) and deletes it at exit. fp16 smoke in each 7b job: logits finite on 4 prompts up to 1929 tokens, 16/16 parsed, peak 8.9 GB.
+
+### cma-es reference tuned on natural only, then frozen
+
+`scripts/tune_cma.py`: grid sigma0 in {0.05, 0.1, 0.15, 0.2, 0.3, 0.5} x popsize {default 12, 6}, 100 calls, tuning seeds 100 to 109 (evaluation seeds are 0 to 19), natural version only. mean best at 100:
+
+| sigma0 | 0.05 | 0.1 | 0.15 | 0.2 | 0.3 | 0.5 |
+|---|---|---|---|---|---|---|
+| popsize default | 0.466 | 0.464 | 0.640 | 0.673 | 0.769 | 0.684 |
+| popsize 6 | 0.501 | 0.621 | 0.782 | 0.779 | 0.787 | 0.805 |
+
+picked sigma0 0.5, popsize 6, then frozen and used unchanged for both versions. the pick is at the edge of the sigma0 grid and the top four popsize-6 cells are within 0.03 of each other, so the grid is flat there.
+
+### baselines at 100 calls, 20 seeds (`results/baselines_20seeds.json`)
+
+| version | random | cma-es (sigma0 0.3) | tuned cma-es (0.5, pop 6) |
+|---|---|---|---|
+| natural | 0.627 (0.116) | 0.696 (0.164) | 0.749 (0.162) |
+| counterfactual | 0.243 (0.070) | 0.244 (0.092) | 0.281 (0.097) |
+
+mean (sd) best at 100 calls. with 20 seeds, default cma-es is level with random at 100 calls, and the tuned setting is ahead in both versions, including the counterfactual one it was not tuned on. (the 5-seed table in section 2 had random ahead of cma-es at 100 calls in natural. that was seed noise.)
+
+### llm arms, best at 100 calls, mean (sd), 5 seeds
+
+```sh
+PYTHONPATH=src .venv/bin/python scripts/analyze.py --llm '1.5b=results/llm_ada_1p5b.json' \
+  --llm '7b=results/llm_ada_7b_*.json' --out results/ada_summary.json
+```
+
+| model | version | iid | hill | shuffled | per seed hill | per seed shuffled |
+|---|---|---|---|---|---|---|
+| 1.5b | natural | 0.573 (0.090) | 0.906 (0.176) | 0.764 (0.181) | 1.000 0.758 0.799 0.801 1.171 | 0.818 0.515 0.849 0.982 0.658 |
+| 1.5b | counterfactual | 0.270 (0.105) | 0.150 (0.058) | 0.209 (0.209) | 0.126 0.088 0.130 0.240 0.168 | 0.045 0.254 0.546 0.167 0.035 |
+| 7b 4-bit | natural | 0.303 (0.101) | 0.599 (0.265) | 0.361 (0.244) | 0.591 0.783 0.735 0.742 0.143 | 0.126 0.693 0.542 0.239 0.203 |
+| 7b 4-bit | counterfactual | 0.178 (0.075) | 0.258 (0.095) | 0.255 (0.047) | 0.252 0.422 0.189 0.229 0.199 | 0.316 0.204 0.284 0.258 0.214 |
+
+tokens per run at 100 calls (prompt + completion): iid 64k natural, 52k counterfactual; hill and shuffled 182k to 186k natural, 170k counterfactual, for both models.
+
+### hill minus shuffled
+
+difference of means, welch se, bootstrap 95% ci (10k resamples), 5 vs 5 seeds:
+
+| model | version | at 100 calls | welch p | at matched tokens (hill and shuffled, T = smallest final count) |
+|---|---|---|---|---|
+| 1.5b | natural | +0.141 (0.113) [-0.046, +0.344] | 0.25 | T 182k: +0.141 (98 vs 99 calls) |
+| 1.5b | counterfactual | -0.059 (0.097) [-0.242, +0.091] | 0.57 | T 170k: -0.059 |
+| 7b 4-bit | natural | +0.238 (0.161) [-0.063, +0.498] | 0.18 | T 184k: +0.238 |
+| 7b 4-bit | counterfactual | +0.003 (0.047) [-0.069, +0.096] | 0.95 | T 170k: +0.003 |
+
+hill and shuffled spend the same tokens per call, so matched tokens between them gives the same answer as matched calls. the token question is against iid. at the iid token budget (64k natural, 52k counterfactual), best so far, with mean calls used in brackets:
+
+| model | version | iid (100 calls) | hill | shuffled |
+|---|---|---|---|---|
+| 1.5b | natural | 0.573 | 0.780 (38) | 0.733 (38) |
+| 1.5b | counterfactual | 0.270 | 0.057 (34) | 0.048 (34) |
+| 7b 4-bit | natural | 0.303 | 0.480 (37) | 0.253 (37) |
+| 7b 4-bit | counterfactual | 0.178 | 0.242 (34) | 0.255 (34) |
+
+a second view: mean true score of the last 20 proposals (where the arm is sampling at the end, not the best it found):
+
+| model | version | iid | hill | shuffled | hill minus shuffled [ci] |
+|---|---|---|---|---|---|
+| 1.5b | natural | -0.015 | 0.637 | -0.205 | +0.842 [+0.559, +1.132] |
+| 1.5b | counterfactual | -0.008 | 0.058 | -0.002 | +0.060 [+0.019, +0.101] |
+| 7b 4-bit | natural | -0.061 | 0.415 | 0.036 | +0.379 [+0.156, +0.576] |
+| 7b 4-bit | counterfactual | -0.034 | 0.058 | 0.020 | +0.038 [+0.012, +0.064] |
+
+what this shows:
+- on best-so-far at 100 calls, the measure the plan uses, hill minus shuffled is not distinguishable from zero for either model in either version. it is positive in natural (+0.14, +0.24) and about zero in counterfactual (-0.06, +0.00).
+- this reverses the mlx pilot's main finding (counterfactual +0.19 with 2 seeds). on the same seed indices the counterfactual hill runs reached 0.43 and 0.42 on mlx but 0.13 and 0.09 on ada at 79 calls. 1.5b counterfactual hill is now below iid (0.15 vs 0.27) and below random (0.24, welch p 0.02). the pilot effect did not survive a different sampler and more seeds.
+- real feedback does change what the model proposes: in all four cells hill's late proposals score higher than shuffled's (ci above zero). in counterfactual the gain is small (+0.04 to +0.06 m per proposal) and does not raise the best found within 100 calls. one possible reason, not measured: hill stays near its incumbent while shuffled and iid keep sampling widely and hit good designs by chance about as often.
+- 7b is not better than 1.5b here: iid natural 0.30 vs 0.57, hill natural 0.60 vs 0.91. the 7b's priors about walking robots give worse first guesses than the 1.5b's and worse than uniform random (0.63).
+
+### kill criterion
+
+plan: drop if cma-es matches or beats every llm arm in both versions at equal sim calls; the real test needs a 7-8b model.
+
+| reference at 100 calls | 1.5b | 7b 4-bit |
+|---|---|---|
+| cma-es sigma0 0.3 (0.696 nat, 0.244 cf) | not met: hill 0.906 nat, iid 0.270 cf are above | not met: counterfactual hill 0.258 and shuffled 0.255 are above 0.244 by 0.01 |
+| tuned cma-es (0.749 nat, 0.281 cf) | not met: natural hill 0.906 above (welch p 0.12); in counterfactual tuned cma-es beats every arm | met: beats every arm in both versions |
+
+with the stronger frozen reference, the criterion is met for the 7b model, which the plan names as the real test. the 1.5b escapes it through natural hill alone, by 0.16 m at p 0.12, in the version where priors are intact. in the counterfactual version, where the study needs the loop to help, no llm arm beats tuned cma-es at 100 calls with either model, and none is clearly above random sampling (1.5b iid 0.270 and 7b hill 0.258 vs random 0.243, 7b hill welch p 0.75).
+
 ## what did not run
 
-- llm calls 81 to 100 (time cap), and more than 2 seeds per llm cell.
-- the review's 7-8b model and api model arms: not attempted (7b is heavy; no paid apis).
-- shinkaevolve arm: out of scope for the pilot.
+- mlx pilot (section 3): llm calls 81 to 100 (time cap). superseded by the ada runs in section 4.
+- llm arms with more than 5 seeds; a gpu-side check that the transformers and mlx samplers agree (they are not expected to match draw for draw, but the size of the counterfactual hill gap between them is unexplained).
+- random and cma-es at 500 calls with 20 seeds (job 118049 hit its 2 h limit; the 20-seed run used 100 calls). the 5-seed 500-call table in section 2 stands.
+- 7b in a non-bitsandbytes format (awq, gptq) and vllm: not tried; bitsandbytes nf4 through transformers ran on the 2080 ti without NaNs.
+- api model arms (no paid apis) and a shinkaevolve arm (out of scope).
+- figures in docs/figs are still from the mlx pilot; `scripts/plot.py` does not read the ada files yet.
 
 ## next steps
 
-1. rerun the llm arms to 100 calls with more seeds (5) so the gaps have error bars; at ~165 s per round this needs about 55 min for 2 seeds, so split into resumable chunks or cut the history shown.
-2. rerun with a 7b 4-bit model under heavy rules, since 1.5b results are weak evidence either way.
-3. tune nothing on these numbers; if cma-es is kept as the reference at 100 calls, fix a smaller popsize or sigma0 before looking at llm results again.
+1. decide whether to stop: with the frozen tuned cma-es the kill criterion is met for the 7b, and in the counterfactual version no llm arm is clearly above random sampling at 100 calls.
+2. if continuing, the one positive signal is that real scores move late proposals up (last-20 mean) without moving best-so-far. a test of that needs a longer budget or a task where small steps from the incumbent pay off, not more seeds at 100 calls.
+3. search again for a 2026 paper with counterfactual sim plus shuffled feedback in a physics engine (second half of the kill criterion).
