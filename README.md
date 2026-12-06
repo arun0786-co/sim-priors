@@ -39,9 +39,12 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 .venv/bin/python scripts/physics_transfer.py  # does altered physics reorder designs? (~20 s cpu)
 .venv/bin/python scripts/timestep_check.py    # are top scores integration artifacts? (~50 s cpu)
 .venv/bin/python scripts/run_baselines.py     # random and cma-es, 500 calls x 5 seeds x 2 versions (~5 min cpu)
-.venv/bin/python scripts/run_llm.py           # llm arms, 100 calls x 2 seeds (mlx gpu, heavy, ~165 s per round, 38 min cap)
+.venv/bin/python scripts/run_llm.py           # llm arms, mlx on the mac (pilot only; --resume continues a stopped run)
+.venv/bin/python scripts/analyze.py           # hill minus shuffled, matched calls and tokens, kill check
 .venv/bin/python scripts/plot.py              # figures in docs/figs and the summary table
 ```
+
+on ada (jobs/*.sh, submitted with `ada-connect submit --push jobs/<script>.sh <args>`): `jobs/llm.sh` runs `run_llm.py --backend hf --resume` on one gpu, `jobs/llm_scratch.sh <model> <args>` does the same with the model downloaded to node scratch (the 7b), `jobs/cpu_baselines.sh` tunes cma-es on natural once and runs random, cma-es and tuned cma-es.
 
 ## layout
 
@@ -58,4 +61,4 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 
 ## status
 
-pilot stage. the sim runs at dt 0.0005 (at dt 0.002 cma-es exploited integration error). done: physics transfer check, timestep check, random and cma-es at 500 calls x 5 seeds, and an llm pilot (Qwen2.5-Coder-1.5B, 2 seeds) that hit its 38 min cap at 80 of 100 calls. at 79 calls, real-feedback hill beats shuffled feedback by 0.19 m in the counterfactual version and by only 0.07 m in the natural one, and it beats cma-es in both, so the kill criterion is not met. 2 seeds and a 1.5b model are weak evidence; at matched tokens hill has no clear edge over iid sampling. details in `docs/results.md`.
+pilot stage, verdict negative so far. the sim runs at dt 0.0005. the llm arms were rerun on the ada cluster (transformers on a 2080 ti; mlx is mac-only, so these do not reproduce the mlx pilot draw for draw) with 5 seeds to 100 calls for Qwen2.5-Coder-1.5B and a 7b 4-bit model, against random and a cma-es setting tuned on the natural version only and then frozen (20 seeds). at 100 calls, hill minus shuffled is not distinguishable from zero in any cell: +0.14 and +0.24 m in natural, -0.06 and +0.00 m in counterfactual (1.5b, 7b). the mlx pilot's counterfactual gap (+0.19, 2 seeds) did not reproduce. with the frozen cma-es reference the kill criterion is met for the 7b, and in the counterfactual version no llm arm beats tuned cma-es and none is clearly above random sampling (best gap +0.03 m, 1.5b iid). real scores do raise the mean score of late proposals, but not the best found. details in `docs/results.md` section 4.
