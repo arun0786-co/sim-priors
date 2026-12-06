@@ -34,15 +34,15 @@ def run_random(task: Task, budget: int, seed: int) -> Trace:
     return tr
 
 
-def run_cma(task: Task, budget: int, seed: int, sigma0: float = 0.3) -> Trace:
-    """cma-es on [0,1]^d mapped linearly to the shown box, with bound handling."""
+def run_cma(task: Task, budget: int, seed: int, sigma0: float = 0.3, popsize: int | None = None) -> Trace:
+    """cma-es on [0,1]^d mapped linearly to the shown box, with bound handling.
+    popsize None means the pycma default (4 + 3 ln d, 11 for d = 14)."""
     lo, hi = task.lo, task.hi
     d = len(lo)
-    es = cma.CMAEvolutionStrategy(
-        [0.5] * d,
-        sigma0,
-        {"bounds": [0, 1], "seed": seed + 1, "verbose": -9, "maxfevals": budget},
-    )
+    opts = {"bounds": [0, 1], "seed": seed + 1, "verbose": -9, "maxfevals": budget}
+    if popsize:
+        opts["popsize"] = popsize
+    es = cma.CMAEvolutionStrategy([0.5] * d, sigma0, opts)
     tr = Trace()
     while len(tr.f) < budget:
         zs = es.ask()
