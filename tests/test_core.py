@@ -107,3 +107,47 @@ def test_local_path_passthrough(tmp_path):
 
     assert local_path("nobody/no-such-model") == "nobody/no-such-model"
     assert local_path(str(tmp_path)) == str(tmp_path)
+
+
+def test_arm_state_roundtrip_continues_identically():
+    import json
+
+    def arms():
+        return [LLMArm(make_task("natural"), m, budget=16, seed=7, batch=4) for m in ("hill", "shuffled")]
+
+    full = arms()
+    drive(full, FakeSampler(full[0].task.view, seed=5))
+    part = arms()
+    s = FakeSampler(part[0].task.view, seed=5)
+    for a in part:
+        a.max_attempts = 8  # stop after 2 rounds
+    drive(part, s)
+    states = json.loads(json.dumps([a.state() for a in part]))
+    resumed = arms()
+    for a, st in zip(resumed, states):
+        a.load_state(st)
+    drive(resumed, s, start_round=2)
+    for a, b in zip(full, resumed):
+        assert a.trace.f == b.trace.f and a.reported == b.reported and a.tokens == b.tokens
+
+
+def test_run_llm_resume(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    out = tmp_path / "llm.json"
+    cmd = [sys.executable, str(root / "scripts/run_llm.py"), "--backend", "fake", "--budget", "10",
+           "--seeds", "0", "--versions", "counterfactual", "--out", str(out)]
+    env = {**__import__("os").environ, "PYTHONPATH": str(root / "src")}
+    subprocess.run(cmd + ["--max-minutes", "0"], check=True, env=env, capture_output=True)
+    first = json.load(open(out))
+    assert first["stopped_early"] and all(r["calls"] == 5 for r in first["runs"])
+    subprocess.run(cmd + ["--resume"], check=True, env=env, capture_output=True)
+    second = json.load(open(out))
+    assert not second["stopped_early"] and all(r["calls"] == 10 for r in second["runs"])
+    assert len(second["chunks"]) == 2 and second["rounds"] == 2
+    for r1, r2 in zip(first["runs"], second["runs"]):
+        assert r2["f"][:5] == r1["f"]

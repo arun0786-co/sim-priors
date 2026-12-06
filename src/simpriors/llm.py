@@ -146,6 +146,23 @@ class LLMArm:
             self._record(s, f)
             self.trace.add(f, self.tokens)
 
+    def state(self) -> dict:
+        """everything needed to continue this arm later (json-safe)."""
+        return {
+            "shown": [[float(x) for x in v] for v in self.shown],
+            "true": self.true, "reported": self.reported,
+            "trace": self.trace.to_dict(), "tokens": self.tokens, "attempts": self.attempts,
+            "parse_fail": self.parse_fail, "rng": self.rng.bit_generator.state,
+        }
+
+    def load_state(self, st: dict):
+        self.shown = [np.array(v) for v in st["shown"]]
+        self.true, self.reported = list(st["true"]), list(st["reported"])
+        self.trace = Trace()
+        self.trace.f, self.trace.best, self.trace.tokens = (list(st["trace"][k]) for k in ("f", "best", "tokens"))
+        self.tokens, self.attempts, self.parse_fail = st["tokens"], st["attempts"], st["parse_fail"]
+        self.rng.bit_generator.state = st["rng"]
+
     def summary(self) -> dict:
         return {
             "mode": self.mode,
@@ -158,9 +175,10 @@ class LLMArm:
 
 
 def drive(arms: list[LLMArm], sampler, temperature: float = 0.8, seed: int = 0,
-          max_tokens: int = 320, on_round=None) -> int:
-    """step all arms in lockstep, one batched generate call per round."""
-    rnd = 0
+          max_tokens: int = 320, on_round=None, start_round: int = 0) -> int:
+    """step all arms in lockstep, one batched generate call per round.
+    start_round > 0 continues a resumed run with the next sampling seed."""
+    rnd = start_round
     while True:
         owners, prompts = [], []
         for a in arms:
