@@ -8,7 +8,7 @@
 #SBATCH --constraint=2080ti
 #SBATCH --exclude=gnode042,gnode053
 #SBATCH -c 4
-#SBATCH --mem=24G
+#SBATCH --mem=12G
 #SBATCH --time=06:00:00
 #SBATCH -o logs/%x_%j.out
 #SBATCH -e logs/%x_%j.out

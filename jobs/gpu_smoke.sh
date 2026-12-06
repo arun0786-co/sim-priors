@@ -1,5 +1,5 @@
 #!/bin/bash
-# fp16 finiteness, parse rate and round timing for both llms on one 2080 ti.
+# fp16 finiteness, parse rate and round timing on one 2080 ti. args: model ids.
 #SBATCH --job-name=sp_smoke
 #SBATCH --account=research
 #SBATCH --partition=u22
@@ -17,6 +17,6 @@ export HF_HOME=/home2/arun0786/.cache/huggingface HF_HUB_DISABLE_IMPLICIT_TOKEN=
 export PYTHONPATH=src PYTHONUNBUFFERED=1
 echo "job $SLURM_JOB_ID on $(hostname), $(date), code $(cat CODE_COMMIT 2>/dev/null)"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
-python scripts/smoke_hf.py --model Qwen/Qwen2.5-Coder-1.5B-Instruct
-python scripts/smoke_hf.py --model unsloth/Qwen2.5-Coder-7B-Instruct-bnb-4bit
+df -h /scratch /ssd_scratch /tmp 2>/dev/null
+for m in "$@"; do python scripts/smoke_hf.py --model "$m"; done
 echo "done $(date)"
