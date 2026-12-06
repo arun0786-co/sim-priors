@@ -79,6 +79,26 @@ class HFSampler:
         eos = gc.eos_token_id
         self.eos = set(eos if isinstance(eos, list) else [eos])
         self.pad = self.tokenizer.pad_token_id if self.tokenizer.pad_token_id is not None else min(self.eos)
+        # on turing the sdpa prefill falls back to the math path, which holds about two
+        # fp32 score tensors of batch x heads x len^2. a 7b at batch 16 (and at 4 on
+        # ~1900-token hill prompts) ran out of memory there, so long prompts get
+        # smaller batches: 40% of the memory left after loading goes to scores.
+        free = torch.cuda.get_device_properties(0).total_memory - torch.cuda.memory_allocated()
+        self.score_budget = 0.4 * free
+        self.n_heads = self.model.config.num_attention_heads
+
+    def batches(self, lens: list[int], bs: int) -> list[list[int]]:
+        """prompt indices sorted by length (less padding), cut so that each batch
+        has at most bs prompts and fits the score budget (always >= 1 prompt)."""
+        out: list[list[int]] = []
+        for i in sorted(range(len(lens)), key=lambda i: lens[i]):
+            cur = out[-1] if out else None
+            if cur is not None and len(cur) < bs and \
+                    (len(cur) + 1) * self.n_heads * lens[i] ** 2 * 8 <= self.score_budget:
+                cur.append(i)
+            else:
+                out.append([i])
+        return out
 
     def encode(self, msgs: list[dict]) -> list[int]:
         text = self.tokenizer.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
@@ -90,10 +110,8 @@ class HFSampler:
         bs = batch_size or self.batch_size
         torch.manual_seed(seed)
         toks = [self.encode(m) for m in prompts]
-        order = sorted(range(len(toks)), key=lambda i: len(toks[i]))  # less padding
         texts: list[str] = [""] * len(toks)
-        for b in range(0, len(order), bs):
-            idx = order[b : b + bs]
+        for idx in self.batches([len(t) for t in toks], bs):
             L = max(len(toks[i]) for i in idx)
             ids = torch.full((len(idx), L), self.pad, dtype=torch.long)
             att = torch.zeros((len(idx), L), dtype=torch.long)

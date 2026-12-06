@@ -151,3 +151,18 @@ def test_run_llm_resume(tmp_path):
     assert len(second["chunks"]) == 2 and second["rounds"] == 2
     for r1, r2 in zip(first["runs"], second["runs"]):
         assert r2["f"][:5] == r1["f"]
+
+
+def test_hf_batches_fit_score_budget():
+    from simpriors.sampler import HFSampler
+
+    s = HFSampler.__new__(HFSampler)  # no model or gpu: only the batching rule
+    s.n_heads, s.score_budget = 28, 2.3e9
+    lens = [476] * 6 + [1929] * 5
+    out = s.batches(lens, 4)
+    assert sorted(i for b in out for i in b) == list(range(len(lens)))
+    assert all(len(b) <= 4 for b in out)
+    for b in out:
+        L = max(lens[i] for i in b)
+        assert len(b) == 1 or len(b) * 28 * L**2 * 8 <= 2.3e9
+    assert [len(b) for b in out] == [4, 2, 2, 2, 1]  # short prompts fill bs, long ones get 2
