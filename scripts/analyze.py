@@ -60,7 +60,8 @@ for v in V:
 
 for spec in a.llm:
     label, pat = spec.split("=", 1)
-    runs, files, meta = [], sorted(glob.glob(pat)), []
+    runs, meta = [], []
+    files = sorted(p for p in glob.glob(pat) if not p.endswith(".state.json"))  # resume state, not results
     for p in files:
         d = json.load(open(p))
         runs += d["runs"]
@@ -85,6 +86,10 @@ for spec in a.llm:
                   f"| {fmt(b)} | {', '.join(f'{x:.3f}' for x in b)} |")
         out["n_calls"] = n
         out["hill_minus_shuffled_calls"] = diff_stats(out["hill"]["best"], out["shuffled"]["best"])
+        # mean true score of the last 20 calls: does the arm move toward better designs at all
+        last = {arm: [float(np.mean(r["f"][max(0, n - 20):n])) for r in runs if r["version"] == v and r["arm"] == arm]
+                for arm in ("iid", "hill", "shuffled")}
+        out["last20_mean"] = {**last, "hill_minus_shuffled": diff_stats(last["hill"], last["shuffled"])}
         R = {arm: [r for r in runs if r["version"] == v and r["arm"] == arm] for arm in ("iid", "hill", "shuffled")}
         # matched tokens 1: the smallest final token count over hill and shuffled runs
         T = min(r["tokens_at_call"][min(len(r["f"]), a.calls) - 1] for r in R["hill"] + R["shuffled"])
@@ -109,6 +114,14 @@ for spec in a.llm:
               f"| {t['T'] / 1000:.0f}k | {np.mean([x for x, _ in t['hill']]):.3f} ({hc:.0f}), "
               f"{np.mean([x for x, _ in t['shuffled']]):.3f} ({sc:.0f}) "
               f"| {t['diff']:+.3f} ({t['se']:.3f}) [{t['ci95'][0]:+.3f}, {t['ci95'][1]:+.3f}] |")
+    print(f"\nmean score of the last 20 calls ({label}):\n")
+    print("| version | iid | hill | shuffled | hill minus shuffled (se) [ci] |")
+    print("|---|---|---|---|---|")
+    for v in V:
+        o = ms["versions"][v]["last20_mean"]
+        d = o["hill_minus_shuffled"]
+        print(f"| {v} | {fmt(o['iid'])} | {fmt(o['hill'])} | {fmt(o['shuffled'])} "
+              f"| {d['diff']:+.3f} ({d['se']:.3f}) [{d['ci95'][0]:+.3f}, {d['ci95'][1]:+.3f}] |")
     print(f"\nat the iid token budget ({label}): best (mean calls used)\n")
     print("| version | T | iid | hill | shuffled |")
     print("|---|---|---|---|---|")
