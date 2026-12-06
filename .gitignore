@@ -9,3 +9,4 @@ results/raw/
 *.npz
 .bridge/
 *.state.json
+logs/
