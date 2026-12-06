@@ -54,7 +54,7 @@ for v in V:
         if not R:
             continue
         b = [best_at(r["f"], a.calls) for r in R]
-        b500 = [best_at(r["f"], 500) for r in R]
+        b500 = [best_at(r["f"], 500) for r in R] if base["budget"] >= 500 else [np.nan] * len(R)
         summary["base"][f"{v}/{arm}"] = {"best": b, "best500": b500}
         print(f"| {v} | {arm} | {len(R)} | {fmt(b)} | {fmt(b500)} |")
 
