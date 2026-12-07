@@ -1,5 +1,9 @@
 # sim-priors
 
+**verdict: negative, project stopped.** the kill criterion is met for the 7b model: a cma-es setting tuned on the natural version and then frozen beats every llm arm in both versions at 100 simulator calls. with priors removed (counterfactual version), real minus shuffled feedback is about zero on best-so-far (-0.06 m for the 1.5b, +0.00 m for the 7b, 5 seeds each), and no llm arm is clearly above random sampling. the mlx pilot's +0.19 m counterfactual gap did not reproduce. the one positive signal: real scores raise the mean score of late proposals in every cell, but not the best design found. write-up in [`docs/note.md`](docs/note.md), full numbers in [`docs/results.md`](docs/results.md).
+
+![best-so-far vs sim calls](docs/figs/best_vs_calls.png)
+
 does an llm in a propose, simulate, read-score loop actually use the simulator feedback, or is it sampling from its priors? this repo separates the two with a counterfactual version of one simulator, where the names, units and physics no longer match what the model knows, crossed with real, shuffled and absent feedback at matched simulator calls and logged tokens.
 
 ## why it matters
@@ -41,7 +45,7 @@ the llm pilot uses `Qwen/Qwen2.5-Coder-1.5B-Instruct` from the local hugging fac
 .venv/bin/python scripts/run_baselines.py     # random and cma-es, 500 calls x 5 seeds x 2 versions (~5 min cpu)
 .venv/bin/python scripts/run_llm.py           # llm arms, mlx on the mac (pilot only; --resume continues a stopped run)
 .venv/bin/python scripts/analyze.py           # hill minus shuffled, matched calls and tokens, kill check
-.venv/bin/python scripts/plot.py              # figures in docs/figs and the summary table
+.venv/bin/python scripts/plot.py              # ada figures in docs/figs and a summary table
 ```
 
 on ada (jobs/*.sh, submitted with `ada-connect submit --push jobs/<script>.sh <args>`): `jobs/llm.sh` runs `run_llm.py --backend hf --resume` on one gpu, `jobs/llm_scratch.sh <model> <args>` does the same with the model downloaded to node scratch (the 7b), `jobs/cpu_baselines.sh` tunes cma-es on natural once and runs random, cma-es and tuned cma-es.
@@ -56,9 +60,10 @@ on ada (jobs/*.sh, submitted with `ada-connect submit --push jobs/<script>.sh <a
 | `src/simpriors/llm.py` | prompts, parser, iid / hill / shuffled arms, batched driver |
 | `src/simpriors/sampler.py` | mlx-lm sampler with token counts, fake sampler for tests |
 | `docs/plan.md` | hypotheses, first experiment, kill criterion, scope |
+| `docs/note.md` | closing note: question, setup, results, kill verdict, limits |
 | `docs/results.md` | what ran, numbers, what did not run |
 | `results/` | small result json files |
 
 ## status
 
-pilot stage, verdict negative so far. the sim runs at dt 0.0005. the llm arms were rerun on the ada cluster (transformers on a 2080 ti; mlx is mac-only, so these do not reproduce the mlx pilot draw for draw) with 5 seeds to 100 calls for Qwen2.5-Coder-1.5B and a 7b 4-bit model, against random and a cma-es setting tuned on the natural version only and then frozen (20 seeds). at 100 calls, hill minus shuffled is not distinguishable from zero in any cell: +0.14 and +0.24 m in natural, -0.06 and +0.00 m in counterfactual (1.5b, 7b). the mlx pilot's counterfactual gap (+0.19, 2 seeds) did not reproduce. with the frozen cma-es reference the kill criterion is met for the 7b, and in the counterfactual version no llm arm beats tuned cma-es and none is clearly above random sampling (best gap +0.03 m, 1.5b iid). real scores do raise the mean score of late proposals, but not the best found. details in `docs/results.md` section 4.
+stopped at pilot scale after the ada runs (2026-12-06): 1.5b and 7b 4-bit, 5 seeds, 100 calls, against random, cma-es and frozen tuned cma-es at 20 seeds. verdict and reasons above and in `docs/note.md`. what would revive it is listed at the end of the note.
