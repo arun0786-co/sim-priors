@@ -101,7 +101,7 @@ so typical designs rank about the same at the finer step, but an optimizer can f
 .venv/bin/python scripts/plot.py
 ```
 
-`results/llm_pilot.json`, `docs/figs/best_vs_calls.png`, `docs/figs/best_vs_tokens.png`. Qwen2.5-Coder-1.5B-Instruct (mlx, local cache), temperature 0.8, top-p 0.95, 5 proposals per round per arm, hill and shuffled show the 8 best of the history, dt 0.0005, 2 seeds per cell. run 2026-12-05 15:29 to 16:10 ist, wall 2440 s.
+`results/llm_pilot.json`, `docs/figs/pilot_best_vs_calls.png`, `docs/figs/pilot_best_vs_tokens.png` (made by `scripts/plot.py` before it was switched to the ada files). Qwen2.5-Coder-1.5B-Instruct (mlx, local cache), temperature 0.8, top-p 0.95, 5 proposals per round per arm, hill and shuffled show the 8 best of the history, dt 0.0005, 2 seeds per cell. run 2026-12-05 15:29 to 16:10 ist, wall 2440 s.
 
 the run did not reach 100 calls. rounds took 50 s at first and about 165 s from round 4 on (hill prompts grow with the history), so the 38 min cap stopped all 12 runs after round 16: 80 calls each (79 for natural iid seed 0, one unparseable completion). 1 parse failure in 960 completions. calls 81 to 100 did not run. comparisons below are at 79 calls, the most every run reached.
 
@@ -197,6 +197,8 @@ PYTHONPATH=src .venv/bin/python scripts/analyze.py --llm '1.5b=results/llm_ada_1
 
 tokens per run at 100 calls (prompt + completion): iid 64k natural, 52k counterfactual; hill and shuffled 182k to 186k natural, 170k counterfactual, for both models.
 
+figures (`.venv/bin/python scripts/plot.py`): `docs/figs/best_vs_calls.png`, `docs/figs/best_vs_tokens.png`, `docs/figs/seeds_best_and_late.png`.
+
 ### hill minus shuffled
 
 difference of means, welch se, bootstrap 95% ci (10k resamples), 5 vs 5 seeds:
@@ -250,10 +252,9 @@ with the stronger frozen reference, the criterion is met for the 7b model, which
 - random and cma-es at 500 calls with 20 seeds (job 118049 hit its 2 h limit; the 20-seed run used 100 calls). the 5-seed 500-call table in section 2 stands.
 - 7b in a non-bitsandbytes format (awq, gptq) and vllm: not tried; bitsandbytes nf4 through transformers ran on the 2080 ti without NaNs.
 - api model arms (no paid apis) and a shinkaevolve arm (out of scope).
-- figures in docs/figs are still from the mlx pilot; `scripts/plot.py` does not read the ada files yet.
 
 ## next steps
 
-1. decide whether to stop: with the frozen tuned cma-es the kill criterion is met for the 7b, and in the counterfactual version no llm arm is clearly above random sampling at 100 calls.
+1. decided 2026-12-07: stop (`docs/note.md`). with the frozen tuned cma-es the kill criterion is met for the 7b, and in the counterfactual version no llm arm is clearly above random sampling at 100 calls.
 2. if continuing, the one positive signal is that real scores move late proposals up (last-20 mean) without moving best-so-far. a test of that needs a longer budget or a task where small steps from the incumbent pay off, not more seeds at 100 calls.
 3. search again for a 2026 paper with counterfactual sim plus shuffled feedback in a physics engine (second half of the kill criterion).
