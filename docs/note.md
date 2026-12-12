@@ -89,3 +89,12 @@ decision: stop. the decomposition the study wanted (feedback use that shows up o
 - a check that the pilot gap was seed noise: rerun the 1.5b counterfactual hill and shuffled arms on mlx with 5 or more seeds. if the +0.19 m gap holds on mlx and not on transformers, the sampler matters and that is a finding in itself.
 - a test of the late-proposal signal: a longer budget (500 calls or more) or a task where small steps from the incumbent pay off, to see whether higher late proposals turn into a higher best-so-far under real scores. more seeds at 100 calls would not answer this.
 - a stronger model whose counterfactual hill clearly beats tuned cma-es at matched calls, with hill minus shuffled above zero on best-so-far.
+
+## addendum 2026-12-12: the hill arm stops exploring (exploratory, no new runs)
+
+the note's open explanation was that hill concentrates near its incumbent. `scripts/explore_check.py` reads the stored proposals (results/*.state.json) and measures, in the shown parameter space scaled to [0, 1] per parameter, the distance of each proposal at calls 81 to 100 to the best design so far, the spread of those proposals, and how often a call after call 20 set a new best. full table: results/explore_check.md.
+
+- with real feedback the proposals collapse onto the incumbent: mean distance 0.24 to 0.41 for hill against 0.51 to 1.75 for iid and 0.57 to 1.55 for shuffled (two random points in the 14-d unit cube are about 1.5 apart). spread among the last 20 proposals is lowest for hill in three of the four cells.
+- in the counterfactual version the 7b hill arm set a new best only 0.6 times after call 20 (iid 1.6). in the natural version hill sets the most new bests (5.2 and 5.4), where its incumbent region is already good.
+
+so the model uses the scores, as the last-20 mean scores showed, but uses them to refine one design. where the starting region is poor (counterfactual), local refinement does not find better designs and random or cma-es sampling does as well. this is a description of 5 seeds per cell, not a test. a planned follow-up would pair the llm's refinement with an explicit exploration rule and compare at matched calls with the frozen tuned cma-es.
