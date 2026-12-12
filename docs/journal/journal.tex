@@ -220,7 +220,7 @@ An \emph{arm} is one optimizer configuration. All arms work in the shown space a
 \item \textbf{CMA-ES} (covariance matrix adaptation evolution strategy): a standard black-box optimizer. It keeps a Gaussian distribution over designs, samples a \emph{population} of designs from it, ranks them by score, and moves and reshapes the distribution toward the better ones. Two settings matter: $\sigma_0$, the starting step size (here on the box scaled to $[0,1]$), and the population size. The pycma default population for $d$ parameters is $4 + \lfloor 3 \ln d \rfloor$; for $d = 14$ that is $4 + \lfloor 7.92 \rfloor = 11$ (the code comment in \texttt{src/simpriors/search.py} says 11, and pycma 4.6.0 in the project environment returns 11). The default arm uses $\sigma_0 = 0.3$. A \emph{tuned} arm uses $\sigma_0 = 0.5$, population 6, picked on the natural version only (Chapter~\ref{ch:ada}).
 \item \textbf{LLM iid}: the model gets the same prompt every time (the task description and the parameter list) and never sees a score. ``iid'' means independent and identically distributed: each proposal is a fresh draw from the same distribution. This is \emph{best-of-$n$} sampling.
 \item \textbf{LLM hill}: the prompt also lists the 8 best designs so far with their real scores and asks for a design expected to beat them all. This follows ``hill sampling'' (Beck, Ogren, Kobren 2026, arXiv 2609.25510, as listed in \texttt{README.md}).
-\item \textbf{LLM shuffled}: the same prompt as hill, but the reported scores are a random permutation of the true scores seen so far. The model sees which designs were tried, but the scores attached to them carry no information about which is better.
+\item \textbf{LLM shuffled}: the same prompt as hill, but the reported scores are a random permutation of the true scores seen so far. The model sees which designs were tried, but the scores attached to them carry no information about which is better. Because the prompt then lists the 8 designs with the highest \emph{reported} scores (\texttt{hill\_prompt} sorts by the reported score), the shuffled prompt shows 8 designs drawn at random from the arm's own history, labelled with the 8 highest scores. It is not hill's 8 designs with their scores permuted, which is how \texttt{docs/note.md} words it (corrected here on 2026-12-12 after the council round, Chapter~\ref{ch:council}).
 \end{enumerate}
 
 Each round asks for 5 proposals per arm at temperature 0.8 and top-p 0.95, with at most 320 new tokens. A proposal that does not parse into 14 finite numbers costs tokens but no call. Parsed values outside the shown ranges are clipped to the range (\texttt{llm.py}, function \texttt{parse}).
@@ -245,7 +245,7 @@ A \emph{sampler} turns the model's next-token probabilities into text. \emph{Tem
 \[ \text{se} = \sqrt{s_x^2/n_x + s_y^2/n_y}, \qquad t = (\bar x - \bar y)/\text{se}. \]
 Worked example from \texttt{docs/results.md} section 4, 1.5B natural, hill 0.906 (sd 0.176) against shuffled 0.764 (sd 0.181), 5 seeds each: $\text{se} = \sqrt{0.176^2/5 + 0.181^2/5} = \sqrt{0.00620 + 0.00655} = 0.113$, matching the 0.113 in that file. The file's difference is $+0.141$ (from unrounded means) and $t = 0.141/0.113 \approx 1.25$, which with about 8 degrees of freedom gives the reported $p = 0.25$. The $p$-value is the probability of a difference at least this large if the true difference were zero.
 
-\textbf{Bootstrap confidence interval.} To get a 95\% interval for a difference of means, \texttt{scripts/analyze.py} resamples each group with replacement 10{,}000 times, computes the difference each time, and takes the 2.5th and 97.5th percentiles. If the interval contains 0, the data do not separate the difference from zero. With 5 seeds per group a bootstrap interval is rough and tends to be too narrow.
+\textbf{Bootstrap confidence interval.} To get a 95\% interval for a difference of means, \texttt{scripts/analyze.py} resamples each group with replacement 10{,}000 times, computes the difference each time, and takes the 2.5th and 97.5th percentiles. If the interval contains 0, the data do not separate the difference from zero. With 5 seeds per group a percentile bootstrap interval is too narrow: it ignores the heavy tails of the $t$ distribution at few degrees of freedom, and resampling 5 values shrinks the variance by $(n-1)/n = 0.8$. Example (checked on 2026-12-12 with scipy): for 1.5B natural hill minus shuffled at 100 calls, the bootstrap interval is $[-0.046, +0.344]$ (width 0.390) and the Welch $t$ interval is $[-0.119, +0.401]$ (width 0.520).
 
 \textbf{Spearman rank correlation} measures whether two lists of scores put items in the same order: replace each score by its rank and compute the ordinary correlation of the ranks. 1 means the same order, 0 means unrelated order. Example: scores $(0.1, 0.5, 0.3)$ and $(0.2, 0.9, 0.4)$ have ranks $(1, 3, 2)$ in both, so Spearman is 1. On 400 random designs the earth and moon-physics scores have Spearman 0.005 (\texttt{results/transfer.json}).
 
@@ -301,7 +301,10 @@ altered score quantiles, m & $-0.286$, $-0.002$, 0.082, 0.303 \\
 
 \textbf{Meaning.} The order of designs under the altered physics has nothing to do with their order on earth; the earth top 10\% land at the middle (0.49) of the altered ranking. \texttt{docs/results.md} adds the limit: this shows that intuitive designs are no better than random in the counterfactual task, not that they are worse.
 
-\textbf{What could be wrong.} The script ranks with \texttt{argsort}, which breaks ties in array order. The median earth score is 0.000, so many designs tie at or near zero, and arbitrary tie order pulls a rank correlation toward zero. The check ran at dt 0.002, before the time step change. Both points were raised in the council round (Chapter~\ref{ch:council}).
+\textbf{What could be wrong.} The script ranks with \texttt{argsort}, which breaks ties in array order. The median earth score is 0.000, so many designs tie at or near zero, and arbitrary tie order could pull a rank correlation toward zero. The check also ran at dt 0.002, before the time step change.
+
+\dated{note added 2026-12-12, after the council round}
+Both points were checked by rerunning the same 400 designs (seed 1) with a scratch script that is not in the repository (about 80 s of CPU). At dt 0.002 it reproduced Spearman 0.0046; with tied scores given their average rank it is 0.0077, and 58 earth and 17 altered designs scored exactly 0. At dt 0.0005 Spearman is 0.049 (0.050 with average ranks). So neither the tie handling nor the time step changes the conclusion: the two physics settings order designs almost independently. \texttt{docs/note.md} quotes the 0.005 next to dt 0.0005 without saying it was measured at dt 0.002.
 
 \section{Non-LLM baselines at dt 0.002}
 \dated{2026-12-05 06:39}
@@ -511,6 +514,9 @@ model & version & iid & hill & shuffled & hill $-$ shuffled [ci] \\
 
 \textbf{Meaning.} The model does read the scores: with real scores its late proposals are better than with shuffled scores, in every cell. In the counterfactual version the shift is small (4 to 6 cm per proposal) and does not raise the best found within 100 calls.
 
+\dated{note added 2026-12-12, after the council round}
+With Welch $t$ intervals instead of the bootstrap (scipy, scratch check on the stored per-seed values) all four differences stay above zero: $p = 0.005$, 0.043, 0.026 and 0.036 for 1.5B natural, 1.5B counterfactual, 7B natural, 7B counterfactual. After a Holm correction for the four cells only the 1.5B natural cell stays below 0.05 (adjusted $p = 0.022$; the other three 0.079). The counterfactual signals are therefore weaker than ``ci above zero in all four cells'' suggests.
+
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\linewidth]{../figs/seeds_best_and_late.png}
@@ -602,6 +608,15 @@ Reference: two uniform random points in $[0,1]^{14}$ are about 1.506 apart (Chap
 The 1.5B counterfactual iid numbers (distance 1.751, spread 1.970) are above the 1.506 of uniform random points. Proposals are clipped to the box, so this means iid proposals sit near the corners of the cube, far apart from each other.
 
 \textbf{What could be wrong.} This is a description of 5 seeds per cell, not a test. For the shuffled arm the incumbent the script uses (best true score) is not the design the model was shown as best (best reported score), so shuffled's distance to incumbent does not measure how close it stays to what it was told was best. Distance in the scaled shown space treats all 14 parameters as equally important, which the score need not do.
+
+\dated{note added 2026-12-12, after the council round}
+A scratch recheck on the same state files (not in the repository; numbers below are 5-seed means) tested the definitional problems raised in the council round:
+\begin{itemize}
+\item Using the incumbent at the start of each round of 5 proposals, instead of including earlier proposals of the same round, changes the distances by at most 0.023 (1.5B counterfactual iid 1.751 to 1.774).
+\item For the shuffled arm, the distance to the design with the best \emph{reported} score (approximated with the final stored permutation) is lower than to the true incumbent: 1.006 against 1.546 (1.5B counterfactual), 0.724 against 0.597 (1.5B natural, higher), 0.480 against 0.602 (7B counterfactual), 0.403 against 0.568 (7B natural). Hill stays the closest in every cell either way.
+\item Clipping: the share of proposed values that sit exactly on a range boundary is 0.39 to 0.57 for all three 1.5B counterfactual arms (hill 0.518), 0.08 to 0.21 for 1.5B natural, and at most 0.047 for the 7B. So the 1.5B counterfactual distances largely measure proposals pushed to the box edges, hill included.
+\item Best at call 20: in the 7B counterfactual cell hill had already reached 0.239 against iid 0.106. Fewer new bests after call 20 (0.6 against 1.6) is partly because hill started higher, so that count alone does not show that hill stopped finding better designs.
+\end{itemize}
 
 \textbf{What changed in the plan.} A follow-up was proposed in \texttt{docs/note.md}: pair the model's refinement with an explicit exploration rule and compare at matched calls with the frozen tuned CMA-ES. It has not run; the project stays stopped.
 
