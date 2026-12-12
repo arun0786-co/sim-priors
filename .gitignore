@@ -10,3 +10,5 @@ results/raw/
 .bridge/
 *.state.json
 logs/
+docs/journal/*.pdf
+docs/models/*.pdf
