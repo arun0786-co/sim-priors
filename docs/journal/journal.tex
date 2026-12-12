@@ -1,0 +1,669 @@
+\documentclass[11pt]{report}
+\usepackage[margin=0.7in]{geometry}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{fontspec}
+\setmainfont{texgyreheros}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setsansfont{texgyreheros}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\usepackage{unicode-math}
+\usepackage{parskip}
+\usepackage{longtable,booktabs,array,calc,tabularx}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+\usepackage{footnotehyper}
+\makesavenoteenv{longtable}
+\usepackage{graphicx}
+\makeatletter
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{%
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi%
+}
+\def\fps@figure{htbp}
+\makeatother
+\setlength{\emergencystretch}{3em}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\definecolor{accent}{HTML}{262680}
+\usepackage{titlesec}
+\titleformat{\chapter}[hang]{\Huge\bfseries\color{accent}}{\thechapter}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\newcommand{\dated}[1]{\par\noindent\textcolor{accent}{\textbf{Date: #1}}\par\medskip}
+\newcommand{\plain}[1]{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\textbf{In plain words.} #1}}\par\medskip}
+
+\title{\Huge\textbf{Project journal}\\[6pt]\Large Priors or feedback? An LLM optimizing a simulated quadruped with real, shuffled and no scores\\[4pt]\large explained from the basics, dated, updated as the work moves}
+\author{}
+\date{started 5 December 2026 \quad last updated 12 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+%% =====================================================================
+\chapter{How to read this journal}
+\dated{written 12 December 2026, kept up to date}
+
+This journal tells the story of the \texttt{sim-priors} project from its first commit on 5 December 2026 to today, in time order, for a reader who has not seen the project before. Every number in it is copied from a result file, a log or a committed document in the repository, and the text names the file. Where a number was computed here from numbers in those files (a difference, a ratio), the text says so and shows the arithmetic.
+
+\section{What the project asks}
+
+A large language model (LLM) can be used as an optimizer: it proposes a design, a simulator scores the design, the score is shown back to the model, and the model proposes again. Papers that use such loops usually credit the loop. This project asks how much of the result comes from what the model already knows before it sees any score (its \emph{priors}) and how much from actually reading the scores (\emph{feedback use}).
+
+The test has two levers. The first is a \emph{counterfactual version} of the simulator: the same four-legged robot, but with the parameter names hidden, every value rescaled to an arbitrary range, moon gravity and a slippery floor, so that knowing how real animals walk is no help. The second is a \emph{shuffled-feedback control}: the model sees its earlier designs with scores that have been randomly permuted among them. If the model uses feedback, real scores should beat shuffled scores; if priors hide that, the gap should grow once priors are removed.
+
+\plain{The project tried to catch a small LLM in the act of learning from a simulator. Where its prior knowledge was switched off, it did not beat random guessing or a standard optimizer, and real scores did not lead to better designs than scrambled scores. The project was stopped on 7 December 2026. A check on 12 December 2026 found one reason: with real scores the model keeps refining its current best design instead of looking elsewhere.}
+
+\section{Timeline at a glance}
+
+\begin{longtable}{@{}p{0.2\linewidth}p{0.75\linewidth}@{}}
+\toprule
+when & what \\
+\midrule
+\endhead
+2026-12-05 00:12 & repository created: quadruped simulator, natural and counterfactual views, random and CMA-ES arms, LLM arms with an MLX sampler, tests (git log). \\
+2026-12-05 05:07 & score changed to the mean over 4 small initial kicks, with a fall forfeiting forward progress (commit edba487). \\
+2026-12-05 06:08 & plan written: hypotheses h1 to h3 and the kill criterion (\texttt{docs/plan.md}). \\
+2026-12-05 06:39 & first results at time step 0.002 s: transfer check (Spearman 0.005) and 500-call baselines (\texttt{results/transfer.json}, \texttt{results/baselines\_dt002.json}). \\
+2026-12-05 10:05 & time step check: a 4.33 m CMA-ES design is mostly integration error (\texttt{results/timestep.json}). \\
+2026-12-05 11:34 & LLM pilot skipped: the shared heavy-job lock was held for the whole wait (commit 74aee1e). \\
+2026-12-05 13:17 & simulator switched to time step 0.0005 s; baselines rerun (\texttt{results/baselines.json}). \\
+2026-12-05 15:29 to 16:10 & MLX pilot of the 1.5B model on the Mac, 2 seeds, stopped at 79 to 80 calls by its time cap: counterfactual hill minus shuffled $+0.19$ m (\texttt{results/llm\_pilot.json}). \\
+2026-12-06 & move to the ada cluster: transformers sampler, resume, CMA-ES tuning on natural only, 20-seed baselines, 1.5B and 7B 4-bit runs at 5 seeds and 100 calls. \\
+2026-12-07 00:51 & ada results committed; pilot gap does not reproduce (\texttt{results/ada\_summary.json}, \texttt{docs/results.md} section 4). \\
+2026-12-07 15:27 & closing note: kill criterion met for the 7B against frozen tuned CMA-ES; project stopped (\texttt{docs/note.md}). \\
+2026-12-12 19:44 & exploration check on stored proposals: the hill arm collapses onto its incumbent (\texttt{results/explore\_check.md}). \\
+2026-12-12 & this journal written; council round journal-r1 with Gemini and the local model. \\
+\bottomrule
+\end{longtable}
+
+\section{Where the files are}
+
+\begin{longtable}{@{}p{0.36\linewidth}p{0.59\linewidth}@{}}
+\toprule
+path & what it holds \\
+\midrule
+\endhead
+\texttt{src/simpriors/creature.py} & the MuJoCo quadruped, its 14 parameters, the sine gait and the score \\
+\texttt{src/simpriors/task.py} & the natural and counterfactual views and the call counter \\
+\texttt{src/simpriors/search.py} & uniform random search and CMA-ES \\
+\texttt{src/simpriors/llm.py} & prompts, parser and the iid, hill and shuffled LLM arms \\
+\texttt{src/simpriors/sampler.py} & MLX sampler (Mac) and transformers sampler (CUDA) \\
+\texttt{scripts/} & run scripts: \texttt{physics\_transfer.py}, \texttt{timestep\_check.py}, \texttt{run\_baselines.py}, \texttt{tune\_cma.py}, \texttt{run\_llm.py}, \texttt{analyze.py}, \texttt{plot.py}, \texttt{explore\_check.py} \\
+\texttt{jobs/} & SLURM job scripts for the ada cluster \\
+\texttt{results/} & all result files (JSON and one markdown table) \\
+\texttt{docs/plan.md} & the plan: hypotheses, first experiment, kill criterion \\
+\texttt{docs/results.md} & every run with its numbers and commands \\
+\texttt{docs/note.md} & closing note and the 12 December addendum \\
+\texttt{docs/figs/} & figures made by \texttt{scripts/plot.py} \\
+\texttt{.bridge/council/} & questions to and answers from the outside models \\
+\bottomrule
+\end{longtable}
+
+%% =====================================================================
+\chapter{Update log (mandatory, every change)}
+\dated{kept up to date: every run, result, decision and change to this journal gets a dated line here}
+\begin{longtable}{@{}p{0.17\linewidth}p{0.78\linewidth}@{}}
+\toprule
+when & what changed \\
+\midrule
+2026-12-05 00:12 & repository created with simulator, two views, random and CMA-ES arms, LLM arms, tests. \\
+2026-12-05 05:07 & fix: single-rollout score rewarded falling forward; score is now the mean over 4 kicks with fall forfeit. \\
+2026-12-05 06:08 & decision: plan with h1 to h3 and the kill criterion. \\
+2026-12-05 06:39 & result: transfer check, Spearman 0.005 between earth and altered physics (\texttt{results/transfer.json}). \\
+2026-12-05 06:39 & result: 500-call baselines at dt 0.002 (\texttt{results/baselines\_dt002.json}). \\
+2026-12-05 07:17 & fix: offline model load when the hub cache has no refs. \\
+2026-12-05 10:05 & result: time step check, 4.33 m outlier falls to 0.861 m at dt 0.0005 (\texttt{results/timestep.json}). \\
+2026-12-05 11:34 & LLM pilot skipped: heavy-job lock held. \\
+2026-12-05 13:17 & fix: simulator time step 0.002 to 0.0005 s; old baselines kept under a new name. \\
+2026-12-05 13:21 & result: 500-call baselines at dt 0.0005 (\texttt{results/baselines.json}). \\
+2026-12-05 16:11 & result: MLX pilot, counterfactual hill minus shuffled $+0.190$ at 79 calls, 2 seeds. \\
+2026-12-06 & decision: rerun all LLM arms on ada with transformers; add a 7B 4-bit model; tune CMA-ES on natural only and freeze it. \\
+2026-12-06 & fixes: 7B download to node scratch; generation batch capped by attention memory after OOMs. \\
+2026-12-07 00:51 & result: ada runs, hill minus shuffled not distinguishable from zero in any cell; pilot gap not reproduced. \\
+2026-12-07 15:27 & decision: stop. Kill criterion met for the 7B with frozen tuned CMA-ES. \\
+2026-12-12 19:44 & result: exploration check, hill proposals sit close to the incumbent (\texttt{results/explore\_check.md}). \\
+2026-12-12 & journal written (this file). \\
+\bottomrule
+\end{longtable}
+
+\chapter{The plan (living)}
+\dated{revised 12 December 2026, whenever the plan changes}
+
+\section{Current state}
+
+The project is \textbf{stopped} since 7 December 2026 (\texttt{docs/note.md}, \texttt{.bridge/STATUS.md}). The reason is the kill criterion written into \texttt{docs/plan.md} before any LLM run: drop the project if CMA-ES matches or beats every LLM arm in both versions at equal simulator calls. With the CMA-ES setting tuned on the natural version and frozen, the criterion is met for the 7B model in both versions. The 1.5B escapes only through its natural-version hill arm (0.906 against 0.749, Welch $p = 0.12$, \texttt{docs/note.md}), which is the version where priors are intact and the study does not need the loop. In the counterfactual version no LLM arm is clearly above random sampling.
+
+Nothing is running. No cluster jobs are queued (\texttt{.bridge/STATUS.md}). The repository has no remote and is not pushed.
+
+On 12 December 2026 a light exploratory check was added after the stop (\texttt{scripts/explore\_check.py}). It ran no new simulations. It gives a likely reason for the negative result, described in Chapter~\ref{ch:explore}.
+
+\section{Next steps, only if the project is revived}
+
+These come from the section ``what would revive it'' and the addendum in \texttt{docs/note.md}, and from \texttt{.bridge/STATUS.md}:
+
+\begin{enumerate}
+\item Separate sampler from seed noise: rerun the 1.5B counterfactual hill and shuffled arms on MLX on the Mac with 5 or more seeds. If the pilot's $+0.19$ m gap holds on MLX and not on transformers, the sampler matters. The Mac's free disk is under the 40 GB floor, so this needs care.
+\item Test the late-proposal signal at a longer budget (500 calls or more) or on a task where small steps from the incumbent pay off.
+\item Pair the model's refinement with an explicit exploration rule and compare at matched calls with the frozen tuned CMA-ES (planned in the 12 December addendum, not started).
+\item Search again for a 2026 paper with a counterfactual simulator and shuffled feedback in a physics engine (the second half of the kill criterion; not redone for the closing note).
+\item Publish the repository (needs the user's approval).
+\end{enumerate}
+
+\section{What is stopped and why}
+
+\begin{longtable}{@{}p{0.3\linewidth}p{0.65\linewidth}@{}}
+\toprule
+item & status and reason \\
+\midrule
+\endhead
+the whole study & stopped 2026-12-07: kill criterion met for the 7B (\texttt{docs/note.md}) \\
+MLX pilot calls 81 to 100 & never ran: 38-minute time cap; superseded by ada runs \\
+500-call baselines at 20 seeds & cut by the 2-hour limit of job 118049; 100-call runs at 20 seeds used instead \\
+more than 5 seeds per LLM cell & not run \\
+sampler agreement check (MLX vs transformers) & not run \\
+API models, ShinkaEvolve arm & out of scope (no paid APIs) \\
+\bottomrule
+\end{longtable}
+
+%% =====================================================================
+\chapter{The basics}
+
+This chapter explains every idea the rest of the journal uses, from zero.
+
+\section{Optimization with a simulator}
+
+A \emph{design} here is a list of 14 numbers that fix a robot's body and how it moves. A \emph{simulator} is a program that computes what the robot does under the laws of physics. The \emph{score} of a design is a single number the simulator returns; higher is better. An \emph{optimizer} is any procedure that proposes designs, looks at their scores and tries to find a high one. A \emph{simulator call} (or just \emph{call}) is one evaluation of one design. The \emph{budget} is how many calls an optimizer may use; most comparisons here use 100.
+
+\textbf{Best-so-far.} After $n$ calls with scores $f_1, \dots, f_n$, the best-so-far is $\max(f_1, \dots, f_n)$. It can only go up. It is the main measure in this project. Example: the five 1.5B natural hill seeds reached 1.000, 0.758, 0.799, 0.801 and 1.171 m at 100 calls (\texttt{docs/results.md}, section 4); their mean is $4.529/5 = 0.906$ m, the number reported for that cell.
+
+\textbf{Last-20 mean.} The mean true score of the proposals at calls 81 to 100. Unlike best-so-far it says where an optimizer is sampling at the end, not the luckiest design it has found.
+
+\section{The robot and its score}
+
+The simulator is MuJoCo, a physics engine widely used for robotics. The robot, defined in \path{src/simpriors/creature.py}, is a box-shaped torso with four legs. Each leg has a thigh and a shin, joined by a knee, and joined to the torso by a hip. The 14 parameters are torso length and width, thigh and shin length, leg radius, hip and knee range, gait frequency, hip and knee amplitude, three phase lags (left versus right legs, hind versus front legs, knee versus hip), and joint stiffness.
+
+The gait is \emph{open-loop}: every joint follows a sine wave, $\text{target}(t) = A \sin(2\pi f t + \phi)$, whatever happens to the body. There is no sensing and no learning per design. A call simulates 2 s of time and takes about 25 ms of CPU (\texttt{docs/plan.md}).
+
+The score is the forward distance of the torso in metres, averaged over 4 runs that each start with a small fixed random push to the torso (a \emph{kick}). The kicks exist because contact makes a single run chaotic: the code comment in \texttt{creature.py} notes that a $10^{-6}$ change in a parameter can move one run's score by over 0.5 m. If the torso tips past about 70 degrees, the run stops and any forward progress is forfeited (score $\min(d, 0)$). Without that rule CMA-ES found tall bodies that walked for 1.6 s and then fell forward about 1.1 m. The score is deterministic: the same design gives the same number every time.
+
+\textbf{Time step.} A simulator advances time in small steps $\Delta t$. Too large a step lets errors build up, and an optimizer can find designs that exploit those errors. The project uses $\Delta t = 0.0005$ s since 5 December 2026 (Chapter~\ref{ch:dec5}).
+
+\section{The natural and counterfactual versions}
+
+Both versions run the same robot code (\texttt{src/simpriors/task.py}). They differ in what the optimizer sees and in the physics.
+
+The \emph{natural version} shows the real names, units, ranges and one-line descriptions (for example ``gait\_frequency (Hz, 0.5 to 5): frequency of the sine gait''), with earth gravity 9.81 m/s$^2$ and floor friction 1.0.
+
+The \emph{counterfactual version} shows names \texttt{p1} to \texttt{p14} in a fixed shuffled order, with no units and no descriptions. Each shown value maps to a physical value through an affine map: if the shown range is $[a, b]$ and the physical range is $[L, H]$, a shown value $s$ becomes $z = (s - a)/(b - a)$, then $z \to 1 - z$ for about half the parameters (``flipped''), then $x = L + z(H - L)$. The shown ranges are random: the lower end is drawn from $[-50, 50]$ and the width from $10^{U(0,2)} + 1$. The mapping is fixed by seed 12345. The physics is changed too: gravity 1.62 (the moon's) and friction 0.3.
+
+Worked example of the map: suppose a parameter's shown range is $[10, 30]$, it is flipped, and its physical range is the gait frequency $[0.5, 5.0]$ Hz. A shown value 15 gives $z = (15-10)/20 = 0.25$, flipped to $0.75$, so $x = 0.5 + 0.75 \times 4.5 = 3.875$ Hz. (The ranges here are made up for the example; the real ones are drawn by the code.)
+
+\section{Priors and feedback use}
+
+A model's \emph{priors} are what it knows before it sees any score: for example that a walking animal has a gait frequency of a few hertz. \emph{Feedback use} is the extra gain from reading the scores of earlier designs. The two are mixed in a normal loop. The counterfactual version removes the priors (the model cannot tell which parameter is the frequency, and the physics differs). The shuffled arm removes the information in the scores while keeping everything else.
+
+\section{The five arms}
+
+An \emph{arm} is one optimizer configuration. All arms work in the shown space and are compared at the same number of calls.
+
+\begin{enumerate}
+\item \textbf{Uniform random}: each call draws every parameter uniformly from its shown range.
+\item \textbf{CMA-ES} (covariance matrix adaptation evolution strategy): a standard black-box optimizer. It keeps a Gaussian distribution over designs, samples a \emph{population} of designs from it, ranks them by score, and moves and reshapes the distribution toward the better ones. Two settings matter: $\sigma_0$, the starting step size (here on the box scaled to $[0,1]$), and the population size. The pycma default population for $d$ parameters is $4 + \lfloor 3 \ln d \rfloor$; for $d = 14$ that is $4 + \lfloor 7.92 \rfloor = 11$ (the code comment in \texttt{src/simpriors/search.py} says 11, and pycma 4.6.0 in the project environment returns 11). The default arm uses $\sigma_0 = 0.3$. A \emph{tuned} arm uses $\sigma_0 = 0.5$, population 6, picked on the natural version only (Chapter~\ref{ch:ada}).
+\item \textbf{LLM iid}: the model gets the same prompt every time (the task description and the parameter list) and never sees a score. ``iid'' means independent and identically distributed: each proposal is a fresh draw from the same distribution. This is \emph{best-of-$n$} sampling.
+\item \textbf{LLM hill}: the prompt also lists the 8 best designs so far with their real scores and asks for a design expected to beat them all. This follows ``hill sampling'' (Beck, Ogren, Kobren 2026, arXiv 2609.25510, as listed in \texttt{README.md}).
+\item \textbf{LLM shuffled}: the same prompt as hill, but the reported scores are a random permutation of the true scores seen so far. The model sees which designs were tried, but the scores attached to them carry no information about which is better.
+\end{enumerate}
+
+Each round asks for 5 proposals per arm at temperature 0.8 and top-p 0.95, with at most 320 new tokens. A proposal that does not parse into 14 finite numbers costs tokens but no call. Parsed values outside the shown ranges are clipped to the range (\texttt{llm.py}, function \texttt{parse}).
+
+\textbf{How the shuffle is done.} The code (\texttt{LLMArm.\_record}) keeps the reported list a uniform random permutation of the true scores with an incremental Fisher--Yates step: when a new score arrives it is appended, then swapped with a uniformly chosen position among all entries (including itself). Example: true scores so far $[0.10, 0.40]$ reported as $[0.40, 0.10]$; a new score $0.25$ arrives and position 0 is drawn, so the list becomes $[0.25, 0.10, 0.40]$. The design that scored 0.10 is still shown as 0.10, but design 1 now carries 0.25 and design 3 carries 0.40.
+
+\section{Tokens as a budget}
+
+A \emph{token} is a piece of text (about a word fragment) the model reads or writes. The project counts prompt plus completion tokens for every completion. Hill and shuffled prompts carry 8 earlier designs, so a call costs more: at 100 calls iid used about 64k tokens (natural) and 52k (counterfactual), hill and shuffled 182k to 186k and 170k (\texttt{docs/results.md}, section 4). So a feedback call costs about $182/64 \approx 2.8$ to $186/64 \approx 2.9$ times an iid call in the natural version. Oved, Pony, Naparstek, Barzelay 2026 (arXiv 2610.23977, in \texttt{README.md}) argue that LLM search methods should be compared at equal tokens, which is why tokens are logged here. Comparing at \emph{matched tokens} means cutting each run at the call where its token count first passes a common budget $T$.
+
+\section{The models and samplers}
+
+\textbf{Qwen2.5-Coder-1.5B-Instruct}: a 1.5-billion-parameter instruction-tuned code model. \textbf{Qwen2.5-Coder-7B-Instruct} in 4-bit: the 7-billion-parameter version, loaded as \path{unsloth/Qwen2.5-Coder-7B-Instruct-bnb-4bit}, which stores weights in the bitsandbytes NF4 format (4 bits per weight) and computes in fp16 (16-bit floating point). Quantization (fewer bits per weight) saves memory and may change outputs slightly; its effect here was not measured.
+
+A \emph{sampler} turns the model's next-token probabilities into text. \emph{Temperature} 0.8 flattens or sharpens those probabilities (lower is more deterministic). \emph{Top-p} 0.95 keeps only the most likely tokens whose probabilities add up to 0.95. The Mac pilot used \textbf{MLX} (Apple's array library, via mlx-lm). The ada runs used \textbf{transformers} on CUDA GPUs. The two use different random number streams and kernels, so the same seed does not give the same text.
+
+\section{Statistics used}
+
+\textbf{Mean and standard deviation (sd).} Tables report mean (sd) over seeds. A \emph{seed} fixes the random choices of one run; different seeds give independent repeats.
+
+\textbf{Welch's t-test} compares two group means without assuming equal variances. With means $\bar x, \bar y$, sds $s_x, s_y$ and sizes $n_x, n_y$, the standard error of the difference is
+\[ \text{se} = \sqrt{s_x^2/n_x + s_y^2/n_y}, \qquad t = (\bar x - \bar y)/\text{se}. \]
+Worked example from \texttt{docs/results.md} section 4, 1.5B natural, hill 0.906 (sd 0.176) against shuffled 0.764 (sd 0.181), 5 seeds each: $\text{se} = \sqrt{0.176^2/5 + 0.181^2/5} = \sqrt{0.00620 + 0.00655} = 0.113$, matching the 0.113 in that file. The file's difference is $+0.141$ (from unrounded means) and $t = 0.141/0.113 \approx 1.25$, which with about 8 degrees of freedom gives the reported $p = 0.25$. The $p$-value is the probability of a difference at least this large if the true difference were zero.
+
+\textbf{Bootstrap confidence interval.} To get a 95\% interval for a difference of means, \texttt{scripts/analyze.py} resamples each group with replacement 10{,}000 times, computes the difference each time, and takes the 2.5th and 97.5th percentiles. If the interval contains 0, the data do not separate the difference from zero. With 5 seeds per group a bootstrap interval is rough and tends to be too narrow.
+
+\textbf{Spearman rank correlation} measures whether two lists of scores put items in the same order: replace each score by its rank and compute the ordinary correlation of the ranks. 1 means the same order, 0 means unrelated order. Example: scores $(0.1, 0.5, 0.3)$ and $(0.2, 0.9, 0.4)$ have ranks $(1, 3, 2)$ in both, so Spearman is 1. On 400 random designs the earth and moon-physics scores have Spearman 0.005 (\texttt{results/transfer.json}).
+
+\textbf{Distance in the unit cube.} To compare proposals across versions, \texttt{scripts/explore\_check.py} rescales every shown parameter to $[0, 1]$, so a design is a point in the 14-dimensional unit cube $[0,1]^{14}$, and uses ordinary Euclidean distance. For two independent uniform points, each coordinate difference has mean square $\mathbb{E}[(u - v)^2] = 1/6$, so the mean squared distance is $14/6 = 2.33$ and the root is $1.53$. The mean distance is a little lower, because the mean of a square root is below the square root of the mean; the script's Monte Carlo estimate is 1.506 (\texttt{results/explore\_check.md}).
+
+\section{The kill criterion}
+
+A \emph{kill criterion} is a rule, written before the experiment, that says which result ends the project. Here (\texttt{docs/plan.md}): drop it if, after the pilot, CMA-ES matches or beats every LLM arm in both versions at equal simulator calls; also drop it if a 2026 paper already runs counterfactual-simulator plus shuffled-feedback controls in a physics engine. The plan adds that a 1.5B model losing to CMA-ES is weak evidence and that the real test needs a 7 to 8B model.
+
+%% =====================================================================
+\chapter{5 December 2026: building the task and the first checks}\label{ch:dec5}
+
+\section{The repository and the score}
+\dated{2026-12-05 00:12 to 05:07}
+
+\textbf{What.} The first six commits (all at 00:12) add the simulator, the two views, the random and CMA-ES arms, the LLM arms with the MLX sampler, and core tests. At 05:07 commit edba487 changed the score from one rollout to the mean over 4 kicked rollouts with fall forfeit.
+
+\textbf{Why.} \texttt{.bridge/STATUS.md} lists the earlier failure: ``single-rollout fitness rewarded falling forward''. The code comment in \texttt{creature.py} adds that CMA-ES found tall bodies that walked about 1.6 s and then tipped forward for about 1.1 m.
+
+\textbf{What could be wrong.} Four fixed kicks reduce, but do not remove, sensitivity to tiny parameter changes. The forfeit rule makes many designs score exactly 0 or less: in the 20-seed random runs at dt 0.0005 (\texttt{results/baselines\_20seeds.json}), 15.6\% of natural and 6.1\% of counterfactual random designs score exactly 0, and 61\% and 60\% score at most 0 (computed here from that file).
+
+\section{The plan and its hypotheses}
+\dated{2026-12-05 06:08}
+
+\texttt{docs/plan.md} was committed before any LLM run. Its hypotheses, as written:
+
+\begin{itemize}
+\item h1 (sanity): ``cma-es beats random clearly on both versions. if not, the task is too flat or too noisy for anything else to mean much.''
+\item h2 (priors): ``in the natural version llm iid beats random; in the counterfactual version it does not.''
+\item h3 (feedback use): ``real minus shuffled gap in best-so-far at matched calls and at matched tokens. the decisive outcomes from the review are (i) real is no better than shuffled in both versions, or (ii) the gap is near zero in natural but large in counterfactual (priors mask feedback use).''
+\end{itemize}
+
+The first experiment planned 500 calls, 5 seeds for the non-LLM arms, and a 1.5B pilot via MLX with 100 calls and 2 seeds per arm and version. Verdicts for each hypothesis are given where the data came in, and summarized in Chapter~\ref{ch:verdicts}.
+
+\section{Does the altered physics reorder designs?}
+\dated{2026-12-05 06:39}
+
+\textbf{Question.} If designs that walk well on earth also do well under moon gravity and low friction, the counterfactual version would still reward priors about walking.
+
+\textbf{Setup.} \texttt{scripts/physics\_transfer.py}: 400 designs drawn uniformly in the physical box (seed 1), each scored under earth physics and under altered physics, at the time step of that date (0.002 s, \texttt{docs/results.md} section 2).
+
+\textbf{Numbers} (\texttt{results/transfer.json}):
+\begin{longtable}{@{}p{0.62\linewidth}p{0.3\linewidth}@{}}
+\toprule
+measure & value \\
+\midrule
+Spearman, earth vs altered & 0.005 \\
+mean percentile under altered physics of the earth top 10\% & 0.49 \\
+earth score quantiles (min, median, 90\%, max), m & $-0.791$, 0.000, 0.257, 0.644 \\
+altered score quantiles, m & $-0.286$, $-0.002$, 0.082, 0.303 \\
+\bottomrule
+\end{longtable}
+
+\textbf{Meaning.} The order of designs under the altered physics has nothing to do with their order on earth; the earth top 10\% land at the middle (0.49) of the altered ranking. \texttt{docs/results.md} adds the limit: this shows that intuitive designs are no better than random in the counterfactual task, not that they are worse.
+
+\textbf{What could be wrong.} The script ranks with \texttt{argsort}, which breaks ties in array order. The median earth score is 0.000, so many designs tie at or near zero, and arbitrary tie order pulls a rank correlation toward zero. The check ran at dt 0.002, before the time step change. Both points were raised in the council round (Chapter~\ref{ch:council}).
+
+\section{Non-LLM baselines at dt 0.002}
+\dated{2026-12-05 06:39}
+
+Script \path{scripts/run_baselines.py}, 500 calls, 5 seeds, both versions, CMA-ES at $\sigma_0 = 0.3$, output in \path{results/baselines_dt002.json}, mean (sd):
+
+\begin{longtable}{@{}p{0.2\linewidth}p{0.12\linewidth}p{0.2\linewidth}p{0.14\linewidth}p{0.24\linewidth}@{}}
+\toprule
+version & arm & best at 500 & best at 100 & mean best-so-far, first 100 \\
+\midrule
+natural & random & 0.891 (0.249) & 0.697 & 0.507 \\
+natural & CMA-ES & 1.000 (0.046) & 0.727 & 0.589 \\
+counterfactual & random & 0.299 (0.076) & 0.213 & 0.164 \\
+counterfactual & CMA-ES & 0.630 (0.131) & 0.261 & 0.202 \\
+\bottomrule
+\end{longtable}
+
+In the counterfactual version CMA-ES clearly beat random at 500 calls (0.63 against 0.30). In the natural version one random seed (1.248) beat every CMA-ES seed: the landscape has rare high peaks that random sampling sometimes hits (\texttt{docs/results.md}, section 2).
+
+\section{The time step check}
+\dated{2026-12-05 10:05}
+
+\textbf{Question.} A side check with $\sigma_0 = 0.2$ found a natural design scoring 4.33 m, far above everything else. Is it real?
+
+\textbf{Setup.} \texttt{scripts/timestep\_check.py}: 200 random designs per physics setting rescored at dt 0.0005, and the outlier rescored at three time steps and two contact settings (condim 3 and 6).
+
+\textbf{Numbers} (\texttt{results/timestep.json}):
+
+\begin{longtable}{@{}p{0.16\linewidth}p{0.24\linewidth}p{0.14\linewidth}p{0.16\linewidth}p{0.18\linewidth}@{}}
+\toprule
+physics & Spearman dt 0.002 vs 0.0005 & max at 0.002 & max at 0.0005 & top 20 overlap \\
+\midrule
+earth & 0.877 & 0.914 & 0.525 & 16 / 20 \\
+altered & 0.787 & 0.250 & 0.263 & 12 / 20 \\
+\bottomrule
+\end{longtable}
+
+The outlier scored 4.331 at dt 0.002, 3.032 at 0.001 and 0.861 at 0.0005 (condim 3); with condim 6, 2.168, 2.363 and 0.728.
+
+\textbf{Meaning.} Typical designs keep roughly the same order at the finer step, but an optimizer can find designs that exploit integration error: the outlier loses 80\% of its distance ($1 - 0.861/4.331 = 0.80$). A rerun showed the 4.33 m design was call 505, past the 500-call cap; the best within 500 calls was 3.342 (\texttt{docs/results.md}).
+
+\textbf{Decision.} At 13:17 the simulator switched to dt 0.0005 (commit 1831319); the dt 0.002 baselines were kept under a new name.
+
+\section{The LLM pilot is skipped, then the baselines are rerun}
+\dated{2026-12-05 11:34 and 13:21}
+
+At 11:34 the pilot had not run: a wait script polled the shared heavy-job lock from 10:02 to 11:34 and the lock, held since 05:07 by another job, was never released (commit 74aee1e). At 13:21 the baselines were rerun at dt 0.0005 (\texttt{results/baselines.json}), mean (sd) over 5 seeds:
+
+\begin{longtable}{@{}p{0.18\linewidth}p{0.1\linewidth}p{0.15\linewidth}p{0.15\linewidth}p{0.13\linewidth}p{0.17\linewidth}@{}}
+\toprule
+version & arm & best at 500 & best at 100 & best at 79 & mean best-so-far, first 100 \\
+\midrule
+natural & random & 0.778 (0.063) & 0.696 (0.134) & 0.690 (0.127) & 0.578 \\
+natural & CMA-ES & 0.978 (0.131) & 0.630 (0.183) & 0.556 (0.171) & 0.477 \\
+counterfactual & random & 0.310 (0.071) & 0.221 (0.069) & 0.216 (0.074) & 0.169 \\
+counterfactual & CMA-ES & 0.444 (0.128) & 0.238 (0.059) & 0.206 (0.021) & 0.177 \\
+\bottomrule
+\end{longtable}
+
+\textbf{h1 at this point.} At 500 calls CMA-ES beats random in both versions; at 100 calls or fewer it does not (random ahead in natural, level in counterfactual). With 20 seeds later (Chapter~\ref{ch:ada}) the 5-seed natural gap at 100 calls turned out to be seed noise. So h1 holds at 500 calls and only weakly at 100 calls, the budget the LLM comparisons use.
+
+\section{The MLX pilot}
+\dated{2026-12-05 15:29 to 16:10}
+
+\textbf{Setup.} \texttt{scripts/run\_llm.py --max-minutes 38} on the Mac: Qwen2.5-Coder-1.5B-Instruct via MLX, temperature 0.8, top-p 0.95, 5 proposals per round per arm, hill and shuffled show the 8 best of the history, dt 0.0005, 2 seeds per cell (\texttt{results/llm\_pilot.json}, \texttt{docs/results.md} section 3). Wall time 2440 s.
+
+\textbf{What happened.} Rounds took 50 s at first and about 165 s from round 4 on, because hill prompts grow with the history. The 38-minute cap stopped all 12 runs after round 16, at 80 calls (79 for natural iid seed 0, after one unparseable completion). One parse failure in 960 completions. Comparisons are at 79 calls.
+
+\textbf{Numbers}, best-so-far at 79 calls, mean (sd), random and CMA-ES from the 5-seed dt 0.0005 baselines:
+
+\begin{longtable}{@{}p{0.15\linewidth}p{0.11\linewidth}p{0.11\linewidth}p{0.11\linewidth}p{0.11\linewidth}p{0.11\linewidth}p{0.13\linewidth}@{}}
+\toprule
+version & random & CMA-ES & iid & hill & shuffled & hill $-$ shuffled \\
+\midrule
+natural & 0.690 & 0.556 & 0.502 & 0.911 & 0.843 & $+0.068$ \\
+counterfactual & 0.216 & 0.206 & 0.223 & 0.422 & 0.232 & $+0.190$ \\
+\bottomrule
+\end{longtable}
+
+Per seed, counterfactual hill reached 0.429 and 0.435; shuffled 0.198 and 0.266.
+
+\textbf{Meaning at the time.} This looked like outcome (ii) of h3: a small gap in natural, a large one in counterfactual, so priors would mask feedback use. Both counterfactual hill seeds sat above every other seed of every arm. \texttt{docs/results.md} kept the caveats: 2 seeds, 79 calls instead of 100, a weak CMA-ES at this budget, and no clear edge for hill over iid at matched tokens (hill at 28 calls: 0.22 and 0.28; iid at 80 calls: 0.25 and 0.20).
+
+\textbf{What could be wrong.} Two seeds per cell cannot separate a real gap from luck. This is what happened next.
+
+%% =====================================================================
+\chapter{6 and 7 December 2026: the ada runs}\label{ch:ada}
+
+\section{Moving to the cluster}
+\dated{2026-12-06}
+
+\textbf{Decision.} MLX runs only on Apple hardware, and the Mac was too slow and shared. All LLM arms were rerun on the ada cluster with a transformers sampler (\texttt{--backend hf}, fp16, the same prompts, parser and sampling settings), and a 7B 4-bit model was added because the plan says a 1.5B losing is weak evidence. Only ada numbers are compared with each other (\texttt{docs/results.md}, section 4).
+
+\textbf{Engineering fixes} (\texttt{.bridge/STATUS.md}): the 7B download into the home directory failed when another project filled it, so job \texttt{llm\_scratch.sh} downloads to node-local scratch and deletes it at exit; 7B jobs 118105 and 118107 ran out of GPU memory at a generation batch of 16, and 118517 in the attention kernel at batch 4, so the sampler now caps the batch by an estimate of attention score memory (commit 24fbaa9).
+
+\section{A stronger CMA-ES reference, tuned on natural only and frozen}
+\dated{2026-12-06, job 118049}
+
+\textbf{Why.} With $\sigma_0 = 0.3$ and the default population, CMA-ES was weak at 100 calls, so ``LLM beats CMA-ES'' was a low bar. Tuning it on the counterfactual version would bias the comparison that matters, so it was tuned on natural only, on separate seeds, and frozen before looking at LLM numbers.
+
+\textbf{Setup.} \texttt{scripts/tune\_cma.py}: $\sigma_0 \in \{0.05, 0.1, 0.15, 0.2, 0.3, 0.5\}$ times population \{default, 6\}, 100 calls, tuning seeds 100 to 109 (evaluation seeds are 0 to 19). Mean best at 100 (\texttt{results/cma\_tune.json}, \texttt{docs/results.md}):
+
+\begin{longtable}{@{}p{0.2\linewidth}p{0.1\linewidth}p{0.1\linewidth}p{0.1\linewidth}p{0.1\linewidth}p{0.1\linewidth}p{0.1\linewidth}@{}}
+\toprule
+$\sigma_0$ & 0.05 & 0.1 & 0.15 & 0.2 & 0.3 & 0.5 \\
+\midrule
+pop default & 0.466 & 0.464 & 0.640 & 0.673 & 0.769 & 0.684 \\
+pop 6 & 0.501 & 0.621 & 0.782 & 0.779 & 0.787 & 0.805 \\
+\bottomrule
+\end{longtable}
+
+Picked: $\sigma_0 = 0.5$, population 6 (mean 0.805). The pick is at the edge of the grid, and the top four population-6 cells are within 0.03 of each other, so the grid is flat there and a stronger setting may exist. \texttt{docs/results.md} labels the default population as 12; for 14 parameters pycma's default is 11 (see the basics, and Chapter~\ref{ch:council}).
+
+\section{Baselines at 100 calls, 20 seeds}
+\dated{2026-12-06, job 118538 (19 min 52 s)}
+
+\texttt{results/baselines\_20seeds.json}, best at 100 calls, mean (sd):
+
+\begin{longtable}{@{}p{0.2\linewidth}p{0.22\linewidth}p{0.24\linewidth}p{0.26\linewidth}@{}}
+\toprule
+version & random & CMA-ES ($\sigma_0$ 0.3) & tuned CMA-ES (0.5, pop 6) \\
+\midrule
+natural & 0.627 (0.116) & 0.696 (0.164) & 0.749 (0.162) \\
+counterfactual & 0.243 (0.070) & 0.244 (0.092) & 0.281 (0.097) \\
+\bottomrule
+\end{longtable}
+
+Default CMA-ES is level with random at 100 calls. The tuned setting is ahead in both versions, including the counterfactual one it was not tuned on.
+
+\section{The LLM runs}
+\dated{2026-12-06, jobs 118103, 118520, 118523, 118525, 118571}
+
+\textbf{Setup.} Qwen2.5-Coder-1.5B-Instruct in fp16 (one job, all 30 runs, 2248 s) and the 7B 4-bit model (four jobs, 41 to 73 minutes of run time each), one RTX 2080 Ti per job, seeds 0 to 4, 100 calls, both versions, all three LLM arms. Every run reached 100 calls; parse failures were at most 2 per run, all in natural iid, and 0 in every hill and shuffled run (\texttt{results/ada\_summary.json}). Results committed 2026-12-07 00:51.
+
+\textbf{Best at 100 calls}, mean (sd), 5 seeds (\texttt{docs/results.md} section 4, \texttt{results/ada\_summary.json}):
+
+\begin{longtable}{@{}p{0.12\linewidth}p{0.18\linewidth}p{0.18\linewidth}p{0.18\linewidth}p{0.18\linewidth}@{}}
+\toprule
+model & version & iid & hill & shuffled \\
+\midrule
+1.5B & natural & 0.573 (0.090) & 0.906 (0.176) & 0.764 (0.181) \\
+1.5B & counterfactual & 0.270 (0.105) & 0.150 (0.058) & 0.209 (0.209) \\
+7B 4-bit & natural & 0.303 (0.101) & 0.599 (0.265) & 0.361 (0.244) \\
+7B 4-bit & counterfactual & 0.178 (0.075) & 0.258 (0.095) & 0.255 (0.047) \\
+\bottomrule
+\end{longtable}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{../figs/best_vs_calls.png}
+\caption{Best-so-far against simulator calls, 2 by 2 (model by version), ada runs. From \texttt{docs/figs/best\_vs\_calls.png}, made by \texttt{scripts/plot.py}.}
+\end{figure}
+
+\section{Hill minus shuffled: the main test}
+\dated{2026-12-07}
+
+Difference of means, Welch standard error, bootstrap 95\% interval (10{,}000 resamples), 5 against 5 seeds (\texttt{docs/results.md} section 4):
+
+\begin{longtable}{@{}p{0.12\linewidth}p{0.18\linewidth}p{0.38\linewidth}p{0.12\linewidth}@{}}
+\toprule
+model & version & at 100 calls: diff (se) [95\% ci] & Welch $p$ \\
+\midrule
+1.5B & natural & $+0.141$ (0.113) [$-0.046$, $+0.344$] & 0.25 \\
+1.5B & counterfactual & $-0.059$ (0.097) [$-0.242$, $+0.091$] & 0.57 \\
+7B 4-bit & natural & $+0.238$ (0.161) [$-0.063$, $+0.498$] & 0.18 \\
+7B 4-bit & counterfactual & $+0.003$ (0.047) [$-0.069$, $+0.096$] & 0.95 \\
+\bottomrule
+\end{longtable}
+
+No interval excludes zero. The gap leans positive in natural and is about zero in counterfactual, the opposite of the pattern h3(ii) looked for. The Welch $p$-values were computed ad hoc with scipy from another local environment and not saved in the repository (\texttt{.bridge/STATUS.md}).
+
+\textbf{Matched tokens.} Hill and shuffled spend the same tokens per call (182k to 186k natural, 170k counterfactual at 100 calls), so matching them on tokens gives the same differences. Against iid, at the iid token budget (about 64k natural and 52k counterfactual), hill and shuffled have made 34 to 38 calls:
+
+\begin{longtable}{@{}p{0.12\linewidth}p{0.18\linewidth}p{0.18\linewidth}p{0.18\linewidth}p{0.18\linewidth}@{}}
+\toprule
+model & version & iid (100 calls) & hill & shuffled \\
+\midrule
+1.5B & natural & 0.573 & 0.780 (38) & 0.733 (38) \\
+1.5B & counterfactual & 0.270 & 0.057 (34) & 0.048 (34) \\
+7B 4-bit & natural & 0.303 & 0.480 (37) & 0.253 (37) \\
+7B 4-bit & counterfactual & 0.178 & 0.242 (34) & 0.255 (34) \\
+\bottomrule
+\end{longtable}
+
+\section{The pilot gap does not reproduce}
+\dated{2026-12-07}
+
+On the same seed indices, the counterfactual hill runs reached 0.43 and 0.42 at 79 calls on MLX but 0.13 and 0.09 on ada (\texttt{docs/note.md}). Over 5 seeds the gap is $-0.06$. The 1.5B counterfactual hill (0.150) is now below iid (0.270) and below random (0.243, Welch $p = 0.02$, ad hoc). The cause was not found: the samplers differ and the pilot had 2 seeds, and the two were never separated.
+
+\textbf{What could be wrong.} The two explanations make different predictions: if seed noise, rerunning MLX with more seeds would also shrink the gap; if the sampler matters, MLX would keep it. That rerun is item 1 of the revival list.
+
+\section{The one positive signal: late proposals}
+\dated{2026-12-07}
+
+Mean true score of the last 20 proposals (calls 81 to 100), \texttt{docs/results.md} section 4:
+
+\begin{longtable}{@{}p{0.1\linewidth}p{0.17\linewidth}p{0.1\linewidth}p{0.1\linewidth}p{0.12\linewidth}p{0.29\linewidth}@{}}
+\toprule
+model & version & iid & hill & shuffled & hill $-$ shuffled [ci] \\
+\midrule
+1.5B & natural & $-0.015$ & 0.637 & $-0.205$ & $+0.842$ [$+0.559$, $+1.132$] \\
+1.5B & counterfactual & $-0.008$ & 0.058 & $-0.002$ & $+0.060$ [$+0.019$, $+0.101$] \\
+7B 4-bit & natural & $-0.061$ & 0.415 & 0.036 & $+0.379$ [$+0.156$, $+0.576$] \\
+7B 4-bit & counterfactual & $-0.034$ & 0.058 & 0.020 & $+0.038$ [$+0.012$, $+0.064$] \\
+\bottomrule
+\end{longtable}
+
+\textbf{Meaning.} The model does read the scores: with real scores its late proposals are better than with shuffled scores, in every cell. In the counterfactual version the shift is small (4 to 6 cm per proposal) and does not raise the best found within 100 calls.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{../figs/seeds_best_and_late.png}
+\caption{Per-seed best at 100 calls and mean score of the last 20 proposals. From \texttt{docs/figs/seeds\_best\_and\_late.png}.}
+\end{figure}
+
+\section{Other findings from the ada runs}
+\dated{2026-12-07}
+
+The 7B is worse than the 1.5B on this task: iid natural 0.303 against 0.573, hill natural 0.599 against 0.906. Its natural iid is below random sampling (0.627). Larger priors did not give better first guesses here. Whether the 4-bit quantization contributes was not measured.
+
+%% =====================================================================
+\chapter{7 December 2026: the kill verdict}\label{ch:verdicts}
+
+\section{Applying the kill criterion}
+\dated{2026-12-07 15:27}
+
+From \texttt{docs/note.md}:
+
+\begin{longtable}{@{}p{0.3\linewidth}p{0.32\linewidth}p{0.3\linewidth}@{}}
+\toprule
+reference at 100 calls & 1.5B & 7B 4-bit \\
+\midrule
+CMA-ES $\sigma_0$ 0.3 (0.696 natural, 0.244 counterfactual) & not met & not met, by 0.01 m in counterfactual (hill 0.258, shuffled 0.255) \\
+tuned CMA-ES, frozen (0.749, 0.281) & not met: natural hill 0.906 above ($p = 0.12$); in counterfactual tuned CMA-ES beats every arm & met: beats every arm in both versions \\
+\bottomrule
+\end{longtable}
+
+\textbf{Decision.} Stop. The decomposition the study wanted (feedback use that appears once priors are removed) is not there at this scale, and cheaper references match or beat the LLM loop. The second half of the criterion (a 2026 paper already doing this) was not searched again for the note.
+
+\textbf{What could weaken the verdict.} With the default CMA-ES the criterion is not met for either model. The tuned reference sits at the edge of its grid. The 1.5B's escape is a single cell. Five seeds per LLM cell give hill minus shuffled intervals 0.17 to 0.56 m wide, so a 0.1 m gap would go undetected (\texttt{docs/note.md}, limits).
+
+\section{Verdicts on the hypotheses}
+\dated{2026-12-07, collected here on 2026-12-12}
+
+The docs do not give one-line verdicts per hypothesis; this table states what the committed numbers say for each, at 100 calls with the ada runs.
+
+\begin{longtable}{@{}p{0.12\linewidth}p{0.83\linewidth}@{}}
+\toprule
+hypothesis & what the numbers say \\
+\midrule
+h1 & holds at 500 calls (5 seeds, \texttt{results/baselines.json}); at 100 calls default CMA-ES is level with random (0.696 vs 0.627 natural, 0.244 vs 0.243 counterfactual, 20 seeds), tuned CMA-ES is ahead (0.749, 0.281). \\
+h2 & not supported in natural: iid is below random for both models (0.573 and 0.303 vs 0.627). In counterfactual iid is near random (0.270 and 0.178 vs 0.243), as predicted. \\
+h3 & outcome (ii) not found. On best-so-far, real minus shuffled is not distinguishable from zero in any cell; it leans positive in natural and is about zero in counterfactual. On the last-20 mean, real beats shuffled in every cell. \\
+\bottomrule
+\end{longtable}
+
+%% =====================================================================
+\chapter{12 December 2026: does the hill arm stop exploring?}\label{ch:explore}
+
+\section{The exploration check}
+\dated{2026-12-12 19:44, commit ca9260c}
+
+\textbf{Question.} The note left one explanation open: hill may concentrate near its incumbent while shuffled and iid keep sampling widely and hit good designs by chance as often.
+
+\textbf{Setup.} \texttt{scripts/explore\_check.py} reads the stored proposals in \texttt{results/llm\_ada\_*.state.json} (no new simulations). For each run, in the shown space scaled to $[0,1]$ per parameter, it computes three numbers:
+\begin{itemize}
+\item distance to incumbent: for each proposal at calls 81 to 100, the distance to the design with the best \emph{true} score among all earlier calls, averaged;
+\item spread: the mean pairwise distance among the proposals at calls 81 to 100;
+\item new bests: how many calls after call 20 set a new best-so-far.
+\end{itemize}
+Each number is averaged over the 5 seeds of a cell. The script reproduces \texttt{results/explore\_check.md} exactly (rerun for this journal on 2026-12-12, output identical).
+
+\textbf{Numbers} (\texttt{results/explore\_check.md}):
+
+\begin{longtable}{@{}p{0.08\linewidth}p{0.18\linewidth}p{0.12\linewidth}p{0.18\linewidth}p{0.1\linewidth}p{0.18\linewidth}@{}}
+\toprule
+model & version & arm & dist to incumbent & spread & new bests after 20 \\
+\midrule
+1.5B & counterfactual & hill & 0.396 & 0.481 & 2.8 \\
+1.5B & counterfactual & iid & 1.751 & 1.970 & 1.2 \\
+1.5B & counterfactual & shuffled & 1.546 & 0.570 & 2.4 \\
+1.5B & natural & hill & 0.406 & 0.318 & 5.4 \\
+1.5B & natural & iid & 0.878 & 0.825 & 1.2 \\
+1.5B & natural & shuffled & 0.597 & 0.533 & 1.2 \\
+7B & counterfactual & hill & 0.293 & 0.215 & 0.6 \\
+7B & counterfactual & iid & 0.506 & 0.444 & 1.6 \\
+7B & counterfactual & shuffled & 0.602 & 0.387 & 0.6 \\
+7B & natural & hill & 0.238 & 0.224 & 5.2 \\
+7B & natural & iid & 0.658 & 0.638 & 2.8 \\
+7B & natural & shuffled & 0.568 & 0.344 & 2.4 \\
+\bottomrule
+\end{longtable}
+
+Reference: two uniform random points in $[0,1]^{14}$ are about 1.506 apart (Chapter on the basics).
+
+\textbf{Meaning.} With real scores, late proposals sit close to the incumbent: 0.24 to 0.41 for hill against 0.51 to 1.75 for iid and 0.57 to 1.55 for shuffled. In the table the spread of hill's late proposals is the lowest of the three arms in all four cells (\texttt{docs/note.md} says three of the four; see Chapter~\ref{ch:council}). In the natural version hill sets the most new bests (5.4 and 5.2), where the region around its incumbent is already good. In the counterfactual version the 7B hill arm set a new best only 0.6 times after call 20 (iid 1.6). So the model uses the scores to refine one design; where the starting region is poor, refinement does not find better designs.
+
+The 1.5B counterfactual iid numbers (distance 1.751, spread 1.970) are above the 1.506 of uniform random points. Proposals are clipped to the box, so this means iid proposals sit near the corners of the cube, far apart from each other.
+
+\textbf{What could be wrong.} This is a description of 5 seeds per cell, not a test. For the shuffled arm the incumbent the script uses (best true score) is not the design the model was shown as best (best reported score), so shuffled's distance to incumbent does not measure how close it stays to what it was told was best. Distance in the scaled shown space treats all 14 parameters as equally important, which the score need not do.
+
+\textbf{What changed in the plan.} A follow-up was proposed in \texttt{docs/note.md}: pair the model's refinement with an explicit exploration rule and compare at matched calls with the frozen tuned CMA-ES. It has not run; the project stays stopped.
+
+%% =====================================================================
+\chapter{12 December 2026: this journal}
+\dated{2026-12-12}
+
+This journal was written from the committed files listed in Chapter~1 and the git history. While writing it, \texttt{scripts/explore\_check.py} was rerun (0.2 s, no simulations) and its output matched \texttt{results/explore\_check.md}. Two small counts were computed from \texttt{results/baselines\_20seeds.json} (the share of random designs scoring exactly 0) and pycma's default population was checked in the project environment (11 for 14 parameters). Nothing else was run, and no code, result or other document was changed.
+
+%% =====================================================================
+\chapter{Discussions with the outside models}\label{ch:council}
+\dated{every council round, with who said what, how each point was checked and what was decided}
+%% outside models: Gemini (antigravity cli) and a small local model (qwen3.5 4B, runs on this machine)
+
+No round has run yet.
+
+\part{Chapters co-written by Gemini}\label{part:cowritten}
+\IfFileExists{coauthors/gemini/chapters.tex}{\input{coauthors/gemini/chapters}}{\chapter{Gemini's chapters}In preparation.}
+
+%% =====================================================================
+\appendix
+\chapter{Glossary}
+
+\begin{longtable}{@{}p{0.24\linewidth}p{0.71\linewidth}@{}}
+\toprule
+term & meaning \\
+\midrule
+\endhead
+arm & one optimizer configuration: random, CMA-ES, tuned CMA-ES, LLM iid, hill or shuffled \\
+best-so-far & the highest score among all calls so far \\
+bootstrap & resampling the data with replacement to estimate the spread of a statistic \\
+budget & the number of simulator calls (or tokens) an arm may use \\
+call & one simulator evaluation of one design \\
+CMA-ES & covariance matrix adaptation evolution strategy, a black-box optimizer that adapts a Gaussian search distribution \\
+counterfactual version & the task with hidden names, rescaled values, gravity 1.62 and friction 0.3 \\
+fall forfeit & a run whose torso tips past about 70 degrees keeps no forward progress \\
+fp16 & 16-bit floating point numbers \\
+hill (arm) & LLM arm that sees the 8 best designs so far with their real scores \\
+iid (arm) & LLM arm that gets the same prompt each time and never sees a score \\
+incumbent & the best design found so far \\
+kick & a small fixed initial push to the torso; the score averages 4 of them \\
+kill criterion & a rule written in advance that says which result ends the project \\
+last-20 mean & mean true score of the proposals at calls 81 to 100 \\
+matched tokens & comparing arms after the same number of prompt plus completion tokens \\
+MLX & Apple's array library; the Mac pilot sampled through mlx-lm \\
+MuJoCo & a physics engine for simulating bodies with joints and contacts \\
+natural version & the task with real names, units, earth gravity and friction 1.0 \\
+NF4 & a 4-bit weight format from the bitsandbytes library \\
+open-loop gait & joint targets follow fixed sine waves, with no sensing \\
+population (CMA-ES) & the number of designs CMA-ES samples per generation; pycma's default for 14 parameters is 11 \\
+priors & what the model knows before it sees any score \\
+seed & a number that fixes the random choices of one run \\
+shuffled (arm) & like hill, but the shown scores are randomly permuted among the shown designs \\
+$\sigma_0$ & CMA-ES starting step size \\
+Spearman correlation & correlation of ranks; 1 is the same order, 0 unrelated \\
+spread & mean pairwise distance among a set of proposals \\
+time step & the simulator's step in time; 0.0005 s since 5 December 2026 \\
+token & a piece of text the model reads or writes \\
+top-p & sampling only from the most likely tokens whose probabilities add up to p \\
+transformers & a Python library for running language models, used on the ada GPUs \\
+Welch's t-test & a test for a difference in means that allows unequal variances \\
+\bottomrule
+\end{longtable}
+
+\end{document}
