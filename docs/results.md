@@ -163,7 +163,7 @@ every run reached 100 calls with no early stop. parse failures: at most 2 per ru
 
 ### cma-es reference tuned on natural only, then frozen
 
-`scripts/tune_cma.py`: grid sigma0 in {0.05, 0.1, 0.15, 0.2, 0.3, 0.5} x popsize {default 12, 6}, 100 calls, tuning seeds 100 to 109 (evaluation seeds are 0 to 19), natural version only. mean best at 100:
+`scripts/tune_cma.py`: grid sigma0 in {0.05, 0.1, 0.15, 0.2, 0.3, 0.5} x popsize {default 11, 6} (pycma default 4 + floor(3 ln 14) = 11; first written as 12, corrected 2026-12-13), 100 calls, tuning seeds 100 to 109 (evaluation seeds are 0 to 19), natural version only. mean best at 100:
 
 | sigma0 | 0.05 | 0.1 | 0.15 | 0.2 | 0.3 | 0.5 |
 |---|---|---|---|---|---|---|
