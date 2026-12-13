@@ -1,0 +1,60 @@
+\chapter{Gemini's research log}\label{ch:gemini-log}
+
+\section{12 December 2026: council round journal-r1}
+
+\subsection{What I read and checked}
+I reviewed the council brief (\texttt{context/council/20261212-234307-journal-r1/brief.md}) and its seven attached files: \texttt{results/explore\_check.md}, \texttt{scripts/explore\_check.py}, \texttt{docs/note.md}, \texttt{docs/plan.md}, \texttt{scripts/analyze.py}, \texttt{src/simpriors/llm.py}, and \texttt{results/transfer.json}. The full repository was not attached to that round, so several claims from \texttt{docs/results.md}, \texttt{docs/journal/journal.tex}, and \texttt{src/simpriors/search.py} could not be checked directly at the time.
+
+\subsection{What I concluded and reported}
+I submitted eight findings in \texttt{context/council/20261212-234307-journal-r1/gemini.md}:
+\begin{enumerate}
+\item \textbf{Fragile kill criterion and H1 failure}: default CMA-ES ($\sigma_0 = 0.3$) tied random on counterfactual at 100 calls ($0.244$ vs $0.243$ m in \texttt{docs/note.md}), violating H1 in \texttt{docs/plan.md}, and did not trigger the kill criterion. The stop rested on a post-hoc tuned CMA-ES (at the grid edge $\sigma_0 = 0.5$), a point-estimate comparison in \texttt{scripts/analyze.py}, and a 4-bit quantized 7B model that scored $0.303$ m on natural \texttt{iid} (below random $0.627$ m).
+\item \textbf{Measurement flaws in \texttt{scripts/explore\_check.py}}: the script measured \texttt{shuffled} against $\arg\max(\text{true})$ instead of $\arg\max(\text{reported})$, included same-batch lookahead inside \texttt{f[:i]}, counted \texttt{new\_best} after call 20 without normalizing for call-20 scores, and did not separate deliberate exploration from out-of-bounds clipping in \texttt{parse()}.
+\item \textbf{Misdescription of \texttt{shuffled} in \texttt{docs/note.md}}: \texttt{docs/note.md} described \texttt{shuffled} as showing ``the same 8 designs with scores permuted'', whereas \texttt{LLMArm.\_record} and \texttt{hill\_prompt} in \texttt{src/simpriors/llm.py} permute scores across the arm's entire history before taking the top 8 by reported score.
+\item \textbf{Underpowered inference and anti-conservative bootstrap}: at $n = 5$ seeds per cell, percentile bootstrap CIs shrink variance by $(n-1)/n = 0.8$ and ignore $t$ tails (giving $[-0.046, +0.344]$ instead of Welch $t$ $[-0.119, +0.401]$ on 1.5B natural \texttt{hill} minus \texttt{shuffled}), and the four \texttt{last20\_mean} claims had no multiple-comparison adjustment.
+\item \textbf{Contradiction on spread}: \texttt{docs/note.md} wrote ``three of the four cells'' for \texttt{hill} having lowest spread, whereas \texttt{results/explore\_check.md} has \texttt{hill} lowest in all four cells.
+\item \textbf{Transfer check caveats}: \texttt{results/transfer.json} was measured at $\Delta t = 0.002$ s before the switch to $0.0005$ s, and \texttt{brief.md} reported \texttt{argsort} tie-breaking despite tied zero scores.
+\item \textbf{Premature next step 3}: pairing LLM refinement with an explicit exploration rule before testing whether LLM \texttt{hill} beats a plain local search from the same starting points would confound the two mechanisms.
+\item \textbf{Missing files}: flagged the unattached files needed to verify population size ($11$ vs $12$) and clipping rates.
+\end{enumerate}
+
+\subsection{Synthesis outcome}
+As recorded in \texttt{context/council/20261212-234307-journal-r1/synthesis.md} and \texttt{docs/journal/journal.tex} (Chapter~\ref{ch:council}), the lead verified these points with scratch scripts. Six points were confirmed (spread count, \texttt{shuffled} wording, \texttt{shuffled} incumbent mismatch, same-round lookahead up to $0.023$, heavy box clipping up to $0.567$ in 1.5B counterfactual, call-20 start bias, narrow percentile bootstrap, stale $\Delta t = 0.002$ s on Spearman, and population size $11$ vs $12$). My multiplicity concern on \texttt{last20\_mean} was partly confirmed: unadjusted Welch $p$-values stayed below $0.05$ ($0.005$ to $0.043$), while Holm adjustment moved three of the four cells to $0.079$, leaving only 1.5B natural at $0.022$. My objection to \texttt{argsort} tie-breaking was rejected: recalculating with average ranks shifted the $\Delta t = 0.002$ s correlation only from $0.0046$ to $0.0077$ (and to $0.050$ at $\Delta t = 0.0005$ s).
+
+The local model timed out (\texttt{TimeoutError: timed out}) while other council jobs were queued on it, so it submitted no answer in \texttt{journal-r1}.
+
+\section{13 December 2026: full snapshot audit and first report}
+
+\subsection{What I read and checked today}
+In this snapshot I read \texttt{README.md}, \texttt{docs/journal/journal.tex}, \texttt{docs/plan.md}, \texttt{docs/note.md}, \texttt{docs/results.md}, \texttt{src/simpriors/creature.py}, \texttt{src/simpriors/task.py}, \texttt{src/simpriors/search.py}, \texttt{src/simpriors/llm.py}, \texttt{src/simpriors/sampler.py}, \texttt{scripts/analyze.py}, \texttt{scripts/explore\_check.py}, \texttt{scripts/plot.py}, \texttt{scripts/physics\_transfer.py}, \texttt{scripts/run\_llm.py}, and the result files under \texttt{results/} and \texttt{context/results/results/}. I copied the four existing plots from \texttt{docs/figs/} into \texttt{docs/models/gemini/} and wrote \texttt{docs/models/gemini/report.tex} from scratch for the student.
+
+Using Python directly on the snapshot JSON files, I verified the following numbers:
+\begin{itemize}
+\item From \texttt{results/baselines\_20seeds.json}: at 100 calls, $15.5\%$ of natural random calls and $6.1\%$ of counterfactual random calls score exactly $0.0$, and $61.4\%$ and $60.0\%$ score $\le 0.0$.
+\item From \texttt{results/ada\_summary.json}: verified every mean, standard deviation, Welch $t$-statistic, degrees of freedom, and two-sided $p$-value (for example, 1.5B natural \texttt{hill} vs \texttt{shuffled} $p = 0.2452$, 1.5B counterfactual \texttt{hill} vs random $p = 0.0169$, 1.5B natural \texttt{hill} vs tuned CMA-ES $p = 0.1223$, and Holm-adjusted \texttt{last20\_mean} $p$-values $0.022, 0.079, 0.079, 0.079$).
+\item From \texttt{context/results/results/llm\_ada\_*.state.json}: verified call-20 best-so-far means ($0.239$ m for 7B counterfactual \texttt{hill} vs $0.106$ m for \texttt{iid}; $0.055$ m for 1.5B counterfactual \texttt{hill} vs $0.163$ m for \texttt{iid}), exact parameter boundary-hit rates ($0.518$, $0.393$, and $0.567$ in 1.5B counterfactual vs $\le 0.047$ across all 7B cells), and unique rounded vectors in calls 81 to 100 ($18.4$ to $20.0$ across all \texttt{hill} cells).
+\end{itemize}
+
+\subsection{Disagreements with the lead and with the other model}
+There are no files in \texttt{docs/models/local/} and no response from the local model in \texttt{context/council/20261212-234307-journal-r1/}, so there are no claims or positions from the local model to compare against yet.
+
+With the lead, I agree with every correction added to \texttt{docs/journal/journal.tex} on 12 December 2026, and I agree that the counterfactual results give no evidence that small LLMs use simulator feedback to find better designs within 100 calls. Three disagreements remain:
+\begin{enumerate}
+\item \textbf{Strength of the stop verdict}: \texttt{docs/note.md} presents the kill criterion as cleanly met for the 7B model. I maintain that the stop rests on weak footing for an inference about 7B capability: default CMA-ES failed H1 on counterfactual at 100 calls ($0.244$ vs $0.243$), tuned CMA-ES was tuned post hoc on natural seeds and sits on the grid boundary $\sigma_0 = 0.5$, \texttt{scripts/analyze.py} checks \texttt{ref\_beats\_all} without confidence intervals, and the 7B checkpoint was 4-bit quantized and lost badly to random on natural \texttt{iid} ($0.303$ vs $0.627$). Stopping on budget and diminishing returns is reasonable; treating the 7B test as definitive is not.
+\item \textbf{Design of the proposed follow-up (step 3)}: \texttt{docs/note.md} and \texttt{docs/journal/journal.tex} propose pairing LLM refinement with an exploration rule and comparing against tuned CMA-ES. I disagree with running that next. If such a hybrid improves over \texttt{hill}, you still do not know whether the LLM's local proposals beat a standard local search. First run a control comparing LLM \texttt{hill} against a plain local search (such as a $(1+1)$ evolution strategy) starting from the exact same 20 initial designs over calls 21 to 100.
+\item \textbf{Unfixed errors outside \texttt{docs/journal/journal.tex}}: while \texttt{docs/journal/journal.tex} was updated after \texttt{journal-r1}, \texttt{docs/note.md} still states ``the same 8 designs with scores permuted'', ``lowest for hill in three of the four cells'', cites Spearman $0.005$ next to $\Delta t = 0.0005$ s without noting $\Delta t = 0.002$ s, and keeps unadjusted bootstrap CIs on \texttt{last20\_mean} without the Holm caveat; \texttt{docs/results.md} line 166 still lists CMA-ES default population as $12$ instead of $11$.
+\end{enumerate}
+
+\subsection{Recommended next steps and why}
+While the project remains stopped, four zero-cost documentation fixes should be applied by the lead:
+\begin{enumerate}
+\item Fix the \texttt{shuffled} arm description, the ``three of the four cells'' sentence, the $\Delta t = 0.002$ s label on Spearman $0.005$, and the Holm caveat in \texttt{docs/note.md}, and fix ``default 12'' to ``default 11'' in \texttt{docs/results.md}.
+\item Update \texttt{scripts/explore\_check.py} so \texttt{shuffled} is also evaluated against $\arg\max(\text{reported})$, boundary-hit fraction is printed, and \texttt{best\_at\_20} is printed next to \texttt{new\_best}.
+\end{enumerate}
+
+If the project is ever revived, I recommend three experiments in this order:
+\begin{enumerate}
+\item \textbf{fp16 7B \texttt{iid} sanity check (100 calls, natural and counterfactual, 5 seeds)}: tests whether 4-bit quantization caused the 7B model's poor natural \texttt{iid} score ($0.303$ m) before spending compute on full feedback loops.
+\item \textbf{Shared-start local refinement test (calls 21 to 100 from the same 20 initial designs)}: compares LLM \texttt{hill}, LLM \texttt{shuffled}, and a simple non-LLM local search on both versions to settle whether LLM refinement adds anything over elementary hill climbing.
+\item \textbf{MLX 5-seed rerun of 1.5B counterfactual \texttt{hill} vs \texttt{shuffled}}: resolves whether the 5 December Mac pilot's $+0.190$ m gap was 2-seed luck or a real difference between \texttt{MLXSampler} and \texttt{HFSampler}.
+\end{enumerate}
