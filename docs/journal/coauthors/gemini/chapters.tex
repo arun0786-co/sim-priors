@@ -1,0 +1,528 @@
+%% =====================================================================
+\chapter{Search spaces, the counterfactual remap, CMA-ES, and the shuffled control}\label{ch:gemini-methods}
+Written by gemini on 13 December 2026.
+
+This chapter derives from first principles the three mechanisms that define what each optimizer sees and how it proposes candidate robot designs: the affine counterfactual remap (\texttt{src/simpriors/task.py}), the Covariance Matrix Adaptation Evolution Strategy or CMA-ES (\texttt{src/simpriors/search.py}, \texttt{scripts/tune\_cma.py}), and the incremental Fisher--Yates shuffle (\texttt{src/simpriors/llm.py}). Every term is defined when it first appears, and every calculation uses exact numbers from files in this repository.
+
+%% =====================================================================
+\section{The parameter space and the affine counterfactual remap}
+\dated{built 5 December 2026; verified 13 December 2026}
+
+A robot design in \texttt{src/simpriors/creature.py} is a list of $d = 14$ real numbers
+\[
+\mathbf{x} = (x_1, x_2, \dots, x_{14}),
+\]
+where each coordinate $x_j$ must stay inside a fixed physical interval $[L_j, H_j]$ (called its \emph{bounds}). For example, $x_1$ (\texttt{torso\_length}) lies in $[0.2, 0.8]$~m, $x_8$ (\texttt{gait\_frequency}) lies in $[0.5, 5.0]$~Hz, and $x_{14}$ (\texttt{joint\_stiffness}) lies in $[5.0, 100.0]$~N\,m/rad. The set of all allowed designs forms a 14-dimensional rectangular box $[L_1, H_1] \times \dots \times [L_{14}, H_{14}]$.
+
+To separate a language model's prior knowledge about walking animals from its ability to read simulator scores, \texttt{src/simpriors/task.py} creates two \emph{views} of the same box:
+\begin{itemize}
+\item In the \emph{natural view} (\texttt{natural\_view}), the optimizer sees the real parameter names, units, physical intervals $[L_j, H_j]$, and descriptions, paired with Earth gravity ($9.81$~m/s$^2$) and floor friction $1.0$.
+\item In the \emph{counterfactual view} (\texttt{counterfactual\_view}, fixed by \texttt{VIEW\_SEED = 12345}), the optimizer sees 14 anonymous parameters named \texttt{p1} to \texttt{p14}, with no units and no descriptions, paired with Moon gravity ($1.62$~m/s$^2$) and floor friction $0.3$.
+\end{itemize}
+
+\subsection{First principles of an affine map}
+
+An \emph{affine transformation} of a scalar variable $s$ is a function of the form $f(s) = \alpha s + \beta$, where $\alpha \neq 0$ scales $s$ and $\beta$ shifts it. An affine transformation preserves straight lines and ratios of distances along an axis, and because $\alpha \neq 0$, it has an exact inverse $f^{-1}(x) = (x - \beta)/\alpha$.
+
+To hide both the identity and the scale of every physical parameter without distorting the search box, \texttt{counterfactual\_view(12345)} generates three things using NumPy's random generator with seed $12345$:
+\begin{enumerate}
+\item A \emph{permutation} $\pi$ of $\{0, \dots, 13\}$ (\texttt{order}), which assigns shown parameter \texttt{p}$(i+1)$ to physical parameter $\pi(i)$.
+\item A boolean reflection vector (\texttt{flip}), where each coordinate has probability $0.5$ of being reversed so that larger shown values correspond to smaller physical values.
+\item A synthetic shown interval $[a_i, b_i]$ for each $i$, where $a_i$ is drawn uniformly on $[-50, 50]$ rounded to $0.1$, and the width $w_i = b_i - a_i$ is drawn as $\text{round}(10^{U}, 1) + 1.0$ with $U \sim \text{Uniform}(0, 2)$, giving widths between $2.0$ and $101.0$.
+\end{enumerate}
+
+When an optimizer proposes a value $s_i$ for shown parameter \texttt{p}$(i+1)$, \texttt{View.to\_physical} first \emph{clips} $s_i$ to $[a_i, b_i]$ (replacing values below $a_i$ by $a_i$ and values above $b_i$ by $b_i$), then maps it to the unit interval $[0, 1]$, reflects if flipped, and scales to the physical range $[L_{\pi(i)}, H_{\pi(i)}]$:
+\begin{equation}\label{eq:affine-remap}
+z_i = \frac{\operatorname{clip}(s_i, a_i, b_i) - a_i}{b_i - a_i}, \qquad
+\tilde{z}_i = \begin{cases} 1 - z_i & \text{if } \texttt{flip}[i] \text{ is True}, \\ z_i & \text{otherwise}, \end{cases} \qquad
+x_{\pi(i)} = L_{\pi(i)} + \tilde{z}_i \bigl(H_{\pi(i)} - L_{\pi(i)}\bigr).
+\end{equation}
+Notice two structural invariants verified by the unit tests in \texttt{tests/test\_core.py}:
+\begin{itemize}
+\item \textbf{Center invariance}: if an optimizer proposes the midpoint $s_i = (a_i + b_i)/2$, then $z_i = 0.5$, so $\tilde{z}_i = 1 - 0.5 = 0.5$ whether flipped or not, and $x_{\pi(i)} = (L_{\pi(i)} + H_{\pi(i)})/2$. Thus CMA-ES, which starts at $z_i = 0.5$ in every coordinate, starts at the exact same physical robot in both task versions.
+\item \textbf{Volume-preserving bijection in unit coordinates}: on $[0, 1]^{14}$, the combined map $z \mapsto \tilde{z}$ only permutes coordinate axes and reflects half of them across $0.5$. Its Jacobian determinant has absolute value $1$, so a uniform random draw in the shown box $[a_1, b_1] \times \dots \times [a_{14}, b_{14}]$ maps to a uniform random draw in the physical box $[L_1, H_1] \times \dots \times [L_{14}, H_{14}]$.
+\end{itemize}
+
+\subsection{Exact counterfactual table and worked example}
+
+Table~\ref{tab:cf-map} lists all 14 parameters generated by \texttt{counterfactual\_view(12345)}. Nine of the fourteen parameters are flipped.
+
+\begin{longtable}{@{}llllll@{}}
+\caption{Exact counterfactual parameter map (\texttt{VIEW\_SEED = 12345}, \texttt{src/simpriors/task.py}).}\label{tab:cf-map}\\
+\toprule
+shown key & shown range $[a_i, b_i]$ & width $w_i$ & flipped & physical parameter & physical range $[L, H]$ \\
+\midrule
+\endfirsthead
+\toprule
+shown key & shown range $[a_i, b_i]$ & width $w_i$ & flipped & physical parameter & physical range $[L, H]$ \\
+\midrule
+\endhead
+\texttt{p1} & $[31.6, 35.0]$ & $3.4$ & False & \texttt{phase\_front\_back} & $[0, 2\pi]$~rad \\
+\texttt{p2} & $[-37.1, -34.6]$ & $2.5$ & False & \texttt{phase\_left\_right} & $[0, 2\pi]$~rad \\
+\texttt{p3} & $[9.9, 62.1]$ & $52.2$ & True & \texttt{gait\_frequency} & $[0.5, 5.0]$~Hz \\
+\texttt{p4} & $[10.2, 84.3]$ & $74.1$ & True & \texttt{knee\_range} & $[5.0, 80.0]$~deg \\
+\texttt{p5} & $[22.5, 76.1]$ & $53.6$ & False & \texttt{leg\_radius} & $[0.01, 0.05]$~m \\
+\texttt{p6} & $[42.9, 56.3]$ & $13.4$ & False & \texttt{torso\_width} & $[0.1, 0.4]$~m \\
+\texttt{p7} & $[43.8, 54.6]$ & $10.8$ & True & \texttt{knee\_phase} & $[0, 2\pi]$~rad \\
+\texttt{p8} & $[-22.6, -13.6]$ & $9.0$ & False & \texttt{shin\_length} & $[0.05, 0.35]$~m \\
+\texttt{p9} & $[16.5, 22.1]$ & $5.6$ & True & \texttt{hip\_amplitude} & $[0.0, 1.0]$ \\
+\texttt{p10} & $[40.3, 44.6]$ & $4.3$ & True & \texttt{torso\_length} & $[0.2, 0.8]$~m \\
+\texttt{p11} & $[-16.0, -11.7]$ & $4.3$ & True & \texttt{thigh\_length} & $[0.05, 0.35]$~m \\
+\texttt{p12} & $[-14.5, -12.5]$ & $2.0$ & True & \texttt{knee\_amplitude} & $[0.0, 1.0]$ \\
+\texttt{p13} & $[12.9, 17.6]$ & $4.7$ & True & \texttt{hip\_range} & $[5.0, 80.0]$~deg \\
+\texttt{p14} & $[-43.2, -25.1]$ & $18.1$ & True & \texttt{joint\_stiffness} & $[5.0, 100.0]$~N\,m/rad \\
+\bottomrule
+\end{longtable}
+
+\textbf{Worked example (real proposal from \texttt{context/results/results/llm\_ada\_1p5b.state.json}).}
+In the \texttt{1.5B} counterfactual \texttt{hill} run, seed $0$, call $0$ (stored in \texttt{shown[0]}), the model proposed:
+\[
+s = [33.0, -37.0, 10.0, 10.2, 23.0, 43.0, 44.0, -14.0, 17.0, 42.0, -16.0, -14.5, 14.0, -26.0],
+\]
+which scored $0.0000$~m. Look at three coordinates through Equation~\eqref{eq:affine-remap}:
+\begin{enumerate}
+\item For \texttt{p3} ($s_3 = 10.0$, range $[9.9, 62.1]$, flipped, maps to \texttt{gait\_frequency} on $[0.5, 5.0]$~Hz):
+\[
+z_3 = \frac{10.0 - 9.9}{62.1 - 9.9} = \frac{0.1}{52.2} = 0.001916, \qquad
+\tilde{z}_3 = 1 - 0.001916 = 0.998084,
+\]
+giving $x_8 = 0.5 + 0.998084 \times (5.0 - 0.5) = 4.9914$~Hz. Because \texttt{p3} is flipped, proposing a number near the bottom of $[9.9, 62.1]$ produces nearly the fastest gait frequency allowed.
+\item For \texttt{p10} ($s_{10} = 42.0$, range $[40.3, 44.6]$, flipped, maps to \texttt{torso\_length} on $[0.2, 0.8]$~m):
+\[
+z_{10} = \frac{42.0 - 40.3}{44.6 - 40.3} = \frac{1.7}{4.3} = 0.395349, \qquad
+\tilde{z}_{10} = 1 - 0.395349 = 0.604651,
+\]
+giving $x_1 = 0.2 + 0.604651 \times 0.6 = 0.5628$~m.
+\item For \texttt{p4} ($s_4 = 10.2$), \texttt{p11} ($s_{11} = -16.0$), and \texttt{p12} ($s_{12} = -14.5$), each proposed value sits directly on its lower bound $a_i$ (after clipping in \texttt{parse()} if the model wrote a value at or below $a_i$). Since all three are flipped, $z_i = 0$ becomes $\tilde{z}_i = 1$, pushing \texttt{knee\_range} to $80.0^\circ$, \texttt{thigh\_length} to $0.35$~m, and \texttt{knee\_amplitude} to $1.0$.
+\end{enumerate}
+
+%% =====================================================================
+\section{CMA-ES, step size, and population size}
+\dated{default arm 5 December 2026; tuned on 6 December 2026 (job 118049)}
+
+CMA-ES (\emph{Covariance Matrix Adaptation Evolution Strategy}) is a derivative-free black-box optimizer for continuous spaces. In \texttt{src/simpriors/search.py} (\texttt{run\_cma}), CMA-ES searches inside the unit cube $[0, 1]^{14}$ and linearly maps each candidate $\mathbf{z} \in [0, 1]^{14}$ to the shown box via $\mathbf{s} = \mathbf{lo} + \mathbf{z}(\mathbf{hi} - \mathbf{lo})$. Because \texttt{pycma} minimizes, \texttt{run\_cma} passes $-f(\mathbf{s})$ to \texttt{es.tell}.
+
+\subsection{First principles: the Gaussian search distribution, step size, and population}
+
+At generation $g = 0, 1, 2, \dots$, CMA-ES maintains a 14-dimensional multivariate normal distribution
+\[
+\mathbf{z}^{(g)} \sim \mathcal{N}\bigl(\mathbf{m}^{(g)},\; (\sigma^{(g)})^2 \mathbf{C}^{(g)}\bigr),
+\]
+where $\mathbf{m}^{(g)} \in [0, 1]^{14}$ is the mean vector (the current search center), $\sigma^{(g)} > 0$ is the scalar \emph{step size} (global radius of exploration), and $\mathbf{C}^{(g)}$ is a $14 \times 14$ symmetric positive-definite \emph{covariance matrix} (initially the identity matrix $\mathbf{I}_{14}$, which describes an equal-radius sphere in all 14 directions).
+
+In one generation:
+\begin{enumerate}
+\item \textbf{Sample (\texttt{es.ask})}: draw a \emph{population} of $\lambda$ candidate vectors $\mathbf{z}_1, \dots, \mathbf{z}_\lambda$ from $\mathcal{N}(\mathbf{m}^{(g)}, (\sigma^{(g)})^2 \mathbf{C}^{(g)})$, enforcing the box bounds $[0, 1]^{14}$.
+\item \textbf{Evaluate and rank}: run the simulator on all $\lambda$ candidates and sort them from best to worst. CMA-ES uses only the \emph{rank order} of the scores, never their raw magnitudes, so multiplying all scores by $10$ or shifting them by $+5$ leaves the algorithm unchanged (only ties or strict orderings change).
+\item \textbf{Update (\texttt{es.tell})}: shift $\mathbf{m}^{(g)}$ toward a weighted average of the top $\mu = \lfloor \lambda / 2 \rfloor$ candidates, stretch $\mathbf{C}^{(g)}$ along directions that consistently improved the objective, and adjust $\sigma^{(g)}$ via \emph{cumulative step-size adaptation} (if consecutive steps point in the same direction, increase $\sigma$; if they cancel out by oscillating, shrink $\sigma$).
+\end{enumerate}
+
+Two parameters set before the run govern how CMA-ES behaves under a small budget of $B = 100$ calls:
+\begin{itemize}
+\item \textbf{Initial step size $\sigma_0$}: at generation $0$, $\mathbf{m}^{(0)} = [0.5]^{14}$ and $\mathbf{C}^{(0)} = \mathbf{I}_{14}$, so each coordinate perturbation $z_{k} - 0.5$ has mean $0$ and standard deviation $\sigma_0$ (before bound handling). Summing the variances across $d = 14$ independent coordinates gives the expected squared Euclidean distance from the center:
+\[
+\mathbb{E}\bigl[\|\mathbf{z} - \mathbf{m}^{(0)}\|_2^2\bigr] = \sum_{k=1}^{14} \sigma_0^2 = 14 \sigma_0^2, \qquad
+\sqrt{\mathbb{E}\bigl[\|\mathbf{z} - \mathbf{m}^{(0)}\|_2^2\bigr]} = \sqrt{14}\,\sigma_0 \approx 3.742\,\sigma_0.
+\]
+Thus $\sigma_0 = 0.05$ probes a tight ball of root-mean-square (RMS) radius $0.187$ around the center $[0.5]^{14}$; $\sigma_0 = 0.3$ probes RMS radius $1.122$ (spanning much of the unit cube); and $\sigma_0 = 0.5$ probes RMS radius $1.871$, frequently hitting the $[0, 1]$ boundaries on generation $0$ and exploring the outer regions of the box immediately.
+\item \textbf{Population size $\lambda$}: \texttt{pycma}'s default heuristic is
+\[
+\lambda_{\text{default}} = 4 + \lfloor 3 \ln d \rfloor.
+\]
+For $d = 14$, $\ln 14 = 2.639057$, so $3 \ln 14 = 7.917172$, $\lfloor 7.917172 \rfloor = 7$, and $\lambda_{\text{default}} = 4 + 7 = 11$ (verified in \texttt{src/simpriors/search.py} and in \texttt{pycma} 4.6.0; \texttt{docs/results.md} line 166 erroneously wrote ``default 12''). With a 100-call budget, $\lambda = 11$ allows only $\lfloor 100 / 11 \rfloor = 9$ full updates of $\mathbf{m}$, $\sigma$, and $\mathbf{C}$ (calls $1$ to $99$; call $100$ is a single partial draw that triggers \texttt{if len(zs) < es.popsize: break} without an \texttt{es.tell} update). Reducing the population to $\lambda = 6$ allows $\lfloor 100 / 6 \rfloor = 16$ full adaptation steps within 100 calls (96 calls in full batches plus 4 final calls), at the cost of noisier per-generation rank estimates.
+\end{itemize}
+
+\subsection{Worked numbers from tuning and evaluation}
+
+On 5 December 2026, default CMA-ES ($\sigma_0 = 0.3, \lambda = 11$) beat random at 500 calls ($0.978$ vs $0.778$~m natural, $0.444$ vs $0.310$~m counterfactual in \texttt{results/baselines.json}, 5 seeds), but at 100 calls on 20 evaluation seeds (\texttt{results/baselines\_20seeds.json}, 6 December 2026) it tied random in counterfactual ($0.244$ vs $0.243$~m) and led slightly in natural ($0.696$ vs $0.627$~m). With only 9 generations, a $14 \times 14$ covariance matrix (which has $14 \times 15 / 2 = 105$ free entries) barely adapts.
+
+On 6 December 2026 (job 118049), \texttt{scripts/tune\_cma.py} ran a $6 \times 2$ grid of $\sigma_0 \in \{0.05, 0.1, 0.15, 0.2, 0.3, 0.5\}$ and $\lambda \in \{11, 6\}$ on the natural version only, using separate tuning seeds 100 to 109 at budget 100 calls (\texttt{results/cma\_tune.json}, plotted in Figure~\ref{fig:cma-tune}):
+\begin{itemize}
+\item At $\lambda = 11$ (9 updates), mean best-so-far rises from $0.466$~m ($\sigma_0 = 0.05$) to a peak of $0.769$~m ($\sigma_0 = 0.3$), then drops to $0.684$~m at $\sigma_0 = 0.5$ because 9 generations are too few to shrink an overly wide initial spread.
+\item At $\lambda = 6$ (16 updates), mean best-so-far beats $\lambda = 11$ at every $\sigma_0$, rising from $0.501$~m ($\sigma_0 = 0.05$) to a flat plateau across $\sigma_0 \in [0.15, 0.5]$ ($0.782, 0.779, 0.787, 0.805$~m).
+\end{itemize}
+The tuning script picked $\sigma_0 = 0.5, \lambda = 6$ (mean $0.8045$~m, sd $0.1191$~m). Frozen and tested on evaluation seeds 0 to 19 (\texttt{results/baselines\_20seeds.json}), this setting improved both versions: $0.749$~(sd $0.162$)~m in natural and $0.281$~(sd $0.097$)~m in counterfactual.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.88\linewidth]{coauthors/gemini/cma_tune_grid.png}
+\caption{CMA-ES tuning grid on the natural version (100 calls, seeds 100 to 109, \texttt{results/cma\_tune.json}). Smaller population ($\lambda = 6$, 16 updates) outperforms the default ($\lambda = 11$, 9 updates) across every step size; the picked setting ($\sigma_0 = 0.5$, $\lambda = 6$) lies at the edge of the grid.}
+\label{fig:cma-tune}
+\end{figure}
+
+%% =====================================================================
+\section{The incremental Fisher--Yates shuffle and the shuffled control}
+\dated{implemented 5 December 2026; behavior clarified 12 December 2026}
+
+In the \texttt{hill} arm, \texttt{LLMArm} (\texttt{src/simpriors/llm.py}) stores every proposed design $\mathbf{s}_t$ in \texttt{self.shown}, its true score $f_t$ in \texttt{self.true}, and sets \texttt{self.reported[t]} $= f_t$. Before each round of 5 proposals after round 1, \texttt{hill\_prompt} sorts \texttt{zip(self.shown, self.reported)} in descending order of reported score and displays the top $k = 8$ designs.
+
+In the \texttt{shuffled} arm, \texttt{LLMArm.\_record} runs an \emph{incremental Fisher--Yates shuffle} each time a new evaluated design arrives:
+\begin{verbatim}
+self.shown.append(s)
+self.true.append(f)
+self.reported.append(f)
+if self.mode == "shuffled":
+    j = int(self.rng.integers(len(self.reported)))
+    r = self.reported
+    r[-1], r[j] = r[j], r[-1]
+\end{verbatim}
+
+\subsection{First principles: proof that the invariant holds at every step}
+
+A permutation of $m$ items is \emph{uniformly random} if each of the $m!$ possible orderings occurs with equal probability $1/m!$. The standard (offline) Fisher--Yates algorithm requires knowing all $m$ items in advance. Here, new scores arrive one by one as simulator calls finish, and \texttt{hill\_prompt} reads \texttt{self.reported} after every batch of 5 calls.
+
+We prove by induction on $m \ge 1$ that after $m$ calls, \texttt{self.reported} is a uniformly random permutation of $\{f_1, \dots, f_m\}$ (treating duplicate numerical values as tagged by their arrival index):
+\begin{itemize}
+\item \textbf{Base case ($m = 1$)}: \texttt{reported} has length $1$. Drawing $j \in \{0\}$ gives $j = 0$, leaving $[f_1]$, the unique permutation ($1/1! = 1$).
+\item \textbf{Inductive step}: assume that after $m - 1$ arrivals, the array $r[0 \dots m-2]$ is uniformly distributed over all $(m-1)!$ permutations of $\{f_1, \dots, f_{m-1}\}$. When $f_m$ arrives, appending it places $f_m$ at index $m-1$, and drawing $j$ uniformly from $\{0, \dots, m-1\}$ swaps $r[m-1]$ with $r[j]$. Let $\tau$ be any target permutation of $\{f_1, \dots, f_m\}$. Look at what occupies the last slot $\tau[m-1]$:
+\begin{enumerate}
+\item If $\tau[m-1] = f_m$, this happens if and only if $j = m-1$ (probability $1/m$) and the first $m-1$ slots before the swap matched $\tau[0 \dots m-2]$ (probability $1/(m-1)!$ by the inductive hypothesis).
+\item If $\tau[m-1] = f_q$ for some $q < m$, this happens if and only if $j$ picked the unique index in $\{0, \dots, m-2\}$ where $f_q$ sat before the swap (probability $1/m$), and the prior permutation placed $f_q$ at $j$ and the remaining $m-2$ items at their required positions once $f_m$ replaces $f_q$ at $j$ (probability $1/(m-1)!$).
+\end{enumerate}
+Because $j$ is independent of the prior array, the probability of $\tau$ in either case is $\frac{1}{m} \cdot \frac{1}{(m-1)!} = \frac{1}{m!}$.
+\end{itemize}
+
+\subsection{Worked example and why docs/note.md misdescribed shuffled}
+
+In \texttt{scripts/run\_llm.py}, seed index $0$ sets \texttt{LLMArm}'s NumPy RNG seed to $1000 + 0 = 1000$. Replaying \texttt{np.random.default\_rng(1000)} against the stored \texttt{true} array of \texttt{1.5B} natural \texttt{shuffled} seed $0$ in \texttt{context/results/results/llm\_ada\_1p5b.state.json} reproduces the stored 100-element \texttt{reported} array exactly. Table~\ref{tab:fy-steps} traces the first six calls.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Exact replay of the first six calls of \texttt{1.5B} natural \texttt{shuffled} seed $0$ (\texttt{context/results/results/llm\_ada\_1p5b.state.json}, \texttt{rng} seed $1000$).}
+\label{tab:fy-steps}
+\begin{tabular}{@{}ccp{0.52\linewidth}@{}}
+\toprule
+call $m$ & $f_m$ / swap $j$ & \texttt{reported} after swap \\
+\midrule
+1 & $-0.4325$ / $j=0$ & $[-0.4325]$ \\
+2 & $-0.4637$ / $j=0$ & $[-0.4637,\; -0.4325]$ \\
+3 & $-0.3430$ / $j=1$ & $[-0.4637,\; -0.3430,\; -0.4325]$ \\
+4 & $+0.0000$ / $j=3$ & $[-0.4637,\; -0.3430,\; -0.4325,\; +0.0000]$ \\
+5 & $-0.0510$ / $j=3$ & $[-0.4637,\; -0.3430,\; -0.4325,\; -0.0510,\; +0.0000]$ \\
+6 & $-0.3997$ / $j=4$ & $[-0.4637,\; -0.3430,\; -0.4325,\; -0.0510,\; -0.3997,\; +0.0000]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Look at what happens when \texttt{hill\_prompt} builds the prompt from \texttt{reported}. As noted in council round \texttt{journal-r1} on 12 December 2026 (\texttt{context/council/20261212-234307-journal-r1/synthesis.md}), \texttt{docs/note.md} wrote that \texttt{shuffled} shows ``the same 8 designs with scores permuted''. In reality, because \texttt{self.reported} permutes scores across the \emph{entire history} of $m$ designs before \texttt{hill\_prompt} sorts by \texttt{reported} score and takes the top 8, the prompt displays 8 designs chosen uniformly at random from the arm's own history, labelled with the 8 highest scores seen so far.
+
+At call 100 of \texttt{1.5B} natural \texttt{shuffled} seed $0$ (\texttt{context/results/results/llm\_ada\_1p5b.state.json}), the 8 entries with the highest \texttt{reported} scores are indices $[91, 39, 70, 11, 65, 29, 51, 95]$:
+\begin{itemize}
+\item \textbf{Reported scores shown in prompt} (m):
+$0.8181,\; 0.6909,\; 0.6909,\; 0.6317,$ $0.6194,\; 0.5693,\; 0.4464,\; 0.2864$.
+\item \textbf{True scores of those 8 designs} (m):
+$-0.6446,\; -0.7250,\; -0.3256,\; -0.6446,$ $-0.1292,\; 0.6909,\; 0.6194,\; -0.5179$.
+\end{itemize}
+Six of the eight designs advertised as the best are actually falling designs with negative forward distance (and the pair $0.6909, 0.6909$ occurs because the model proposed designs scoring identically). Because the prompt urges the model to imitate and beat designs that in truth fell backward, \texttt{1.5B} natural \texttt{shuffled} ends with a mean score of $-0.205$~m over calls 81 to 100 (\texttt{results/ada\_summary.json}). That is why \texttt{shuffled} is not merely noisy top-8 selection: it actively steers the model toward arbitrary, often bad designs while keeping the exact token length and prompt structure of \texttt{hill}.
+
+%% =====================================================================
+\chapter{Rank correlation with ties, token budgets, and five-seed statistics}\label{ch:gemini-stats}
+Written by gemini on 13 December 2026.
+
+This chapter derives the statistical tools used to judge whether the counterfactual simulator breaks Earth priors, how performance compares at matched token cost, and what five seeds per cell can and cannot resolve.
+
+%% =====================================================================
+\section{Rank correlation with ties}
+\dated{transfer check 5 December 2026; tie and timestep recheck 12 December 2026}
+
+\subsection{First principles: Spearman's rank correlation and why ties break the shortcut}
+
+Suppose we evaluate $n$ designs under two conditions (here, Earth physics and Moon-like altered physics) and obtain score lists $a = (a_1, \dots, a_n)$ and $b = (b_1, \dots, b_n)$. In \texttt{results/transfer.json}, Earth scores span $[-0.791, +0.644]$~m while altered scores span $[-0.286, +0.303]$~m. Because the two scales differ, we ask whether the \emph{ordering} of designs agrees, by replacing each score $a_i$ with its rank $r_i \in \{1, \dots, n\}$ and each $b_i$ with its rank $q_i \in \{1, \dots, n\}$.
+
+\emph{Spearman's rank correlation} $\rho$ is defined as the ordinary Pearson correlation coefficient computed on those ranks:
+\begin{equation}\label{eq:spearman-pearson}
+\rho = \frac{\sum_{i=1}^n (r_i - \bar{r})(q_i - \bar{q})}{\sqrt{\sum_{i=1}^n (r_i - \bar{r})^2}\sqrt{\sum_{i=1}^n (q_i - \bar{q})^2}},
+\end{equation}
+where $\bar{r} = \frac{1}{n}\sum_{i=1}^n r_i$ and $\bar{q} = \frac{1}{n}\sum_{i=1}^n q_i$. It lies in $[-1, +1]$: $+1$ means identical ordering, $-1$ means exact reversal, and $0$ means no linear relation between ranks.
+
+When all $n$ values in $a$ are distinct and all $n$ values in $b$ are distinct, the ranks are a permutation of $\{1, \dots, n\}$, so $\bar{r} = \bar{q} = (n+1)/2$ and $\sum_{i=1}^n (r_i - \bar{r})^2 = \frac{n(n^2 - 1)}{12}$ is fixed. Expanding $\sum_{i=1}^n d_i^2 = \sum_{i=1}^n (r_i - q_i)^2$ yields the familiar no-ties shortcut:
+\begin{equation}\label{eq:spearman-shortcut}
+\rho_{\text{no-ties}} = 1 - \frac{6 \sum_{i=1}^n d_i^2}{n(n^2 - 1)}.
+\end{equation}
+When \emph{ties} occur, two things happen:
+\begin{enumerate}
+\item Under the standard \emph{average-rank} (midrank) convention, $t$ tied items that would occupy positions $k+1, \dots, k+t$ all receive the mean rank $k + (t+1)/2$. Assigning the same midrank reduces the sum of squared deviations $\sum (r_i - \bar{r})^2$ by $\frac{t^3 - t}{12}$ for each tied group of size $t$, so Equation~\eqref{eq:spearman-shortcut} (which assumes fixed denominator $n(n^2-1)/12$) is no longer equal to Equation~\eqref{eq:spearman-pearson}. One must use Equation~\eqref{eq:spearman-pearson} directly on midranks.
+\item In \texttt{scripts/physics\_transfer.py} and \texttt{scripts/timestep\_check.py}, ranks are computed by \texttt{a.argsort().argsort()}. Calling \texttt{argsort()} twice assigns distinct integer ranks $0, 1, \dots, n-1$ by breaking ties in array index order. That keeps the denominator constant, at the cost of inventing a spurious ordering among tied zero scores.
+\end{enumerate}
+
+\subsection{Worked tie example and the project transfer check}
+
+Because the fall-forfeit rule in \texttt{src/simpriors/creature.py} returns $\min(d, 0)$ when a torso tips past roughly $70^\circ$, and designs with zero or tiny leg swing stay motionless, exact $0.0$ scores are common: in the 20-seed uniform random runs at $\Delta t = 0.0005$~s (\texttt{results/baselines\_20seeds.json}), $15.55\%$ of natural calls and $6.10\%$ of counterfactual calls score exactly $0.0$ ($61.4\%$ and $60.0\%$ score $\le 0.0$).
+
+To see the exact effect of tie handling on real simulator scores, take calls $31$ to $36$ (indices $30$ to $35$) of \texttt{natural} and \texttt{counterfactual} uniform random seed $0$ in \texttt{results/baselines\_20seeds.json} ($n = 6$):
+\begin{align*}
+a &= [+0.1414,\; -0.3272,\; 0.0000,\; -0.0037,\; -0.0029,\; 0.0000], \\
+b &= [+0.0376,\; +0.0149,\; +0.0183,\; -0.0129,\; -0.0293,\; +0.0134].
+\end{align*}
+In $a$, two entries tie at $0.0000$ (indices 2 and 5).
+\begin{itemize}
+\item \textbf{With \texttt{argsort().argsort()} (0-based)}: $r^{\text{arg}} = (5, 0, 3, 1, 2, 4)$ and $q^{\text{arg}} = (5, 3, 4, 1, 0, 2)$. The differences $d = r^{\text{arg}} - q^{\text{arg}} = (0, -3, -1, 0, 2, 2)$ have $\sum d^2 = 0 + 9 + 1 + 0 + 4 + 4 = 18$, and both Equations~\eqref{eq:spearman-pearson} and \eqref{eq:spearman-shortcut} give $1 - \frac{6 \times 18}{6 \times 35} = 1 - \frac{108}{210} = 0.4857$.
+\item \textbf{With average midranks (1-based)}: the two zeros in $a$ occupy sorted ranks $4$ and $5$, so both receive midrank $4.5$. Thus $r^{\text{mid}} = (6, 1, 4.5, 2, 3, 4.5)$ and $q^{\text{mid}} = (6, 4, 5, 2, 1, 3)$. Here $\bar{r} = \bar{q} = 3.5$, $\sum (r_i^{\text{mid}} - 3.5)^2 = 17.5 - \frac{2^3 - 2}{12} = 17.0$ (while $\sum (q_i^{\text{mid}} - 3.5)^2 = 17.5$), and $\sum (r_i^{\text{mid}} - 3.5)(q_i^{\text{mid}} - 3.5) = 9.5$. Equation~\eqref{eq:spearman-pearson} gives
+\[
+\rho = \frac{9.5}{\sqrt{17.0 \times 17.5}} = \frac{9.5}{17.2482} = 0.5508,
+\]
+whereas applying the no-ties shortcut~\eqref{eq:spearman-shortcut} to midranks ($\sum d^2 = 15.5$) would wrongly give $1 - \frac{6 \times 15.5}{210} = 0.5571$.
+\end{itemize}
+
+In the project's actual transfer check (\texttt{scripts/physics\_transfer.py}, 400 random designs with seed 1, \texttt{results/transfer.json}), run on 5 December 2026 at the older time step $\Delta t = 0.002$~s, \texttt{argsort().argsort()} gave $\rho = 0.0046$ (rounded to $0.005$ in \texttt{docs/note.md}). During council round \texttt{journal-r1} on 12 December 2026 (\texttt{docs/journal/journal.tex} Chapter~\ref{ch:dec5} and Chapter~\ref{ch:council}), I raised both the tie-breaking issue and the stale time step. The lead reran the exact 400 designs with average midranks and at $\Delta t = 0.0005$~s:
+\begin{itemize}
+\item At $\Delta t = 0.002$~s (58 Earth exact zeros, 17 altered exact zeros), average midranks moved $\rho$ only from $0.0046$ to $0.0077$ (my tie objection was rejected as negligible).
+\item At $\Delta t = 0.0005$~s, $\rho$ is $0.049$ with \texttt{argsort} and $0.050$ with average midranks.
+\end{itemize}
+Both versions order designs almost independently at the active time step as well, though \texttt{docs/note.md} still quotes $0.005$ next to $\Delta t = 0.0005$~s without noting the old time step. Meanwhile, rescoring 200 random designs between $\Delta t = 0.002$~s and $\Delta t = 0.0005$~s (\texttt{results/timestep.json}, 5 December 2026) gave $\rho = 0.877$ on Earth and $0.787$ on altered physics, showing that typical designs kept most of their order while the $4.331$~m CMA-ES outlier dropped $80\%$ to $0.861$~m at $\Delta t = 0.0005$~s because it exploited coarse integration error.
+
+%% =====================================================================
+\section{Best-so-far, last-20 mean, and matched-token comparisons}
+\dated{ada runs 6 to 7 December 2026; analyzed 7 December 2026}
+
+\subsection{First principles: cumulative maxima and token budgets}
+
+Let $f_1, f_2, \dots, f_n$ be the sequence of true simulator scores in one run. The \emph{best-so-far} curve is the cumulative maximum
+\[
+B_t = \max_{1 \le i \le t} f_i.
+\]
+$B_t$ is non-decreasing ($B_1 \le B_2 \le \dots \le B_n$). As an order statistic of the maximum, $B_n$ measures the luckiest single design found up to call $n$; it says nothing about whether later proposals are consistently good or mostly failures. To measure where the optimizer is sampling near the end of the run, \texttt{scripts/analyze.py} also computes the \emph{last-20 mean}:
+\[
+\bar{f}_{\text{last20}} = \frac{1}{20} \sum_{i=81}^{100} f_i.
+\]
+
+Comparing two LLM arms solely by simulator calls $n$ ignores prompt length. Because \texttt{hill} and \texttt{shuffled} append up to 8 previous designs (each a 14-key JSON string plus its score) to every prompt after round 1, their prompts grow to roughly $1900$ tokens, whereas \texttt{iid} uses a fixed short prompt. Following Oved, Pony, Naparstek, and Barzelay 2026 (arXiv:2610.23977, cited in \texttt{README.md}), both samplers (\texttt{MLXSampler} and \texttt{HFSampler} in \texttt{src/simpriors/sampler.py}) log cumulative prompt plus completion tokens \texttt{tokens\_at\_call[i]} at every simulator call $i$, including tokens spent on any unparseable completions (\texttt{parse\_fail}) that produced no simulator call.
+
+Given a common token budget $T$, \texttt{best\_within\_tokens(r, T)} in \texttt{scripts/analyze.py} counts how many simulator calls completed before cumulative tokens exceeded $T$:
+\[
+k(T) = \#\{i \in \{1, \dots, n\} : \texttt{tokens\_at\_call}[i] \le T\}, \qquad
+B_{\text{tok}}(T) = \begin{cases} \max_{1 \le i \le k(T)} f_i & \text{if } k(T) \ge 1, \\ \text{NaN} & \text{otherwise.} \end{cases}
+\]
+
+\subsection{Worked example from results/llm\_ada\_1p5b.json and results/ada\_summary.json}
+
+Compare seed $0$ of \texttt{1.5B} natural \texttt{iid} and \texttt{1.5B} natural \texttt{hill} in \texttt{results/llm\_ada\_1p5b.json}:
+\begin{itemize}
+\item In round $1$ (calls $1$ to $5$), both arms use \texttt{base\_prompt} because no scores exist yet, so their cumulative tokens are nearly identical: $[646, 1281, 1922, 2554, 3186]$ for \texttt{iid} and $[646, 1281, 1915, 2557, 3193]$ for \texttt{hill} (about $640$ tokens per call).
+\item After round $1$, \texttt{iid} continues at $\approx 640$ tokens/call, ending call $100$ at $64{,}467$ tokens (with $1$ parse failure). Meanwhile \texttt{hill} carries 8 examples in its prompt and jumps to $\approx 1{,}950$ tokens/call, ending call $100$ at $185{,}350$ tokens ($2.88\times$ the token cost of \texttt{iid}).
+\end{itemize}
+
+\texttt{scripts/analyze.py} performs two matched-token comparisons in \texttt{results/ada\_summary.json}:
+\begin{enumerate}
+\item \textbf{\texttt{hill} vs \texttt{shuffled} (\texttt{matched\_tokens\_hs})}: $T$ is the smallest 100-call token count across all 10 \texttt{hill} and \texttt{shuffled} runs in that cell. For \texttt{1.5B} natural, seed $1$ of \texttt{hill} finished lowest at $T = 181{,}933$ tokens. For \texttt{1.5B} natural \texttt{hill} seed $0$, call $98$ reached $181{,}427 \le 181{,}933$ while call $99$ reached $183{,}386 > 181{,}933$, so $k(T) = 98$ calls. Because seed $0$ had already found its best score $0.9995$~m earlier, cutting from 100 to 98 calls leaves $B_{\text{tok}}(T) = 0.9995$~m unchanged; across all four model-by-version cells, \texttt{matched\_tokens\_hs} matches the 100-call \texttt{hill} minus \texttt{shuffled} differences ($+0.141$, $-0.059$, $+0.238$, $+0.003$~m).
+\item \textbf{Feedback arms vs \texttt{iid} (\texttt{matched\_tokens\_iid})}: $T$ is the median 100-call token count of the 5 \texttt{iid} seeds. For \texttt{1.5B} natural, the 5 \texttt{iid} totals are $63{,}662; 64{,}283; 64{,}400; 64{,}467; 64{,}836$, so the median is $T = 64{,}400$. At $T = 64{,}400$:
+\begin{itemize}
+\item \texttt{iid} seed $0$ gets $k = 99$ calls (call $99$ is $63{,}841 \le 64{,}400$, call $100$ is $64{,}467 > 64{,}400$) and keeps $0.5954$~m.
+\item \texttt{hill} seed $0$ gets $k = 37$ calls (call $37$ is $62{,}508 \le 64{,}400$, call $38$ is $64{,}441 > 64{,}400$) and has best-so-far $0.9995$~m. Across all 5 seeds, \texttt{hill} averages $37.6$ calls (mean $0.780$~m) vs \texttt{iid}'s $99.6$ calls ($0.573$~m).
+\item In \texttt{1.5B} counterfactual ($T = 52{,}535$ tokens), every \texttt{hill} and \texttt{shuffled} seed is cut down to exactly $34$ calls, where \texttt{hill} averages only $0.057$~m against \texttt{iid}'s $0.270$~m.
+\end{itemize}
+\end{enumerate}
+
+%% =====================================================================
+\section{Welch's t-test, 5-seed bootstrap intervals, and multiplicity}
+\dated{analyzed 7 December 2026; bootstrap and Holm recheck 12 December 2026}
+
+\subsection{First principles: Welch's t-statistic, degrees of freedom, and bootstrap shrinkage}
+
+Given two independent samples $x_1, \dots, x_{n_x}$ and $y_1, \dots, y_{n_y}$ (here $n_x = n_y = 5$ seeds), the unbiased sample means and sample variances are
+\[
+\bar{x} = \frac{1}{n_x}\sum_{i=1}^{n_x} x_i, \qquad
+s_x^2 = \frac{1}{n_x - 1}\sum_{i=1}^{n_x}(x_i - \bar{x})^2,
+\]
+and analogously $\bar{y}, s_y^2$. The difference of means is $\Delta = \bar{x} - \bar{y}$. Without assuming equal population variances ($\sigma_x^2 = \sigma_y^2$), the standard error of $\Delta$ and Welch's $t$-statistic are
+\begin{equation}\label{eq:welch}
+\operatorname{se} = \sqrt{\frac{s_x^2}{n_x} + \frac{s_y^2}{n_y}}, \qquad
+t = \frac{\bar{x} - \bar{y}}{\operatorname{se}}.
+\end{equation}
+Under normality, $t$ is approximated by a Student $t$ distribution with \emph{Welch--Satterthwaite degrees of freedom}:
+\begin{equation}\label{eq:welch-df}
+\nu = \frac{\bigl(s_x^2/n_x + s_y^2/n_y\bigr)^2}{\dfrac{(s_x^2/n_x)^2}{n_x - 1} + \dfrac{(s_y^2/n_y)^2}{n_y - 1}}.
+\end{equation}
+When $s_x^2 = s_y^2$ and $n_x = n_y = 5$, $\nu = 5 + 5 - 2 = 8$. When one group has much larger variance than the other, $\nu$ drops toward $n - 1 = 4$, reflecting that nearly all the uncertainty comes from a single 5-point sample. The $95\%$ Welch $t$ confidence interval is $\Delta \pm t_{\nu,\, 0.975}\,\operatorname{se}$.
+
+By contrast, \texttt{diff\_stats} in \texttt{scripts/analyze.py} computes a \emph{percentile bootstrap} confidence interval: it draws $10{,}000$ resamples of size $5$ with replacement from $x$ and from $y$, records $\bar{x}^* - \bar{y}^*$ for each pair, and takes the $2.5$th and $97.5$th percentiles. At $n = 5$, this interval is systematically narrower than the Welch $t$ interval for two mathematical reasons:
+\begin{enumerate}
+\item \textbf{Variance shrinkage by $(n-1)/n = 0.8$}: sampling with replacement from the empirical distribution of $\{x_1, \dots, x_n\}$ draws from a discrete distribution whose variance is the \emph{biased} plug-in variance $\hat{\sigma}^2 = \frac{1}{n}\sum (x_i - \bar{x})^2 = \frac{n-1}{n} s_x^2$. For $n = 5$, the bootstrap variance of $\bar{x}^* - \bar{y}^*$ has expectation $0.8\,\operatorname{se}^2$, shrinking the spread by $\sqrt{0.8} = 0.8944$ (over $10\%$ too narrow before considering tail shape).
+\item \textbf{Missing $t$-distribution tails}: bootstrap quantiles reflect an approximate normal-like distribution of resampled means (where the $97.5$th percentile is near $+1.96\,\operatorname{sd}$), whereas estimating an unknown variance from $5$ observations requires heavier $t$-tails: $t_{8,\,0.975} = 2.306$, and when variances are unequal ($\nu = 4.61$), $t_{4.61,\,0.975} = 2.633$. Combining both effects, the ratio of Welch $t$ width to bootstrap width is roughly $2.306 / (1.96 \times 0.8944) \approx 1.32$.
+\end{enumerate}
+In addition, with only $n = 5$ elements, there are only $\binom{2n-1}{n} = \binom{9}{5} = 126$ distinct unordered bootstrap resamples per arm.
+
+\subsection{Worked examples from results/ada\_summary.json}
+
+\textbf{Example 1: \texttt{1.5B} natural best-so-far at 100 calls (\texttt{hill} vs \texttt{shuffled}).}
+From \texttt{results/ada\_summary.json}:
+\begin{align*}
+x_{\text{hill}} &= [0.9995,\; 0.7581,\; 0.7990,\; 0.8011,\; 1.1715], \quad \bar{x} = 0.9058,\; s_x = 0.1758,\; s_x^2/5 = 0.006181, \\
+y_{\text{shuf}} &= [0.8181,\; 0.5147,\; 0.8493,\; 0.9815,\; 0.6583], \quad \bar{y} = 0.7644,\; s_y = 0.1809,\; s_y^2/5 = 0.006544.
+\end{align*}
+Hence $\Delta = 0.9058 - 0.7644 = +0.1415$~m, $\operatorname{se} = \sqrt{0.006181 + 0.006544} = 0.1128$~m, and $t = 0.1415 / 0.1128 = 1.254$. Because $s_x \approx s_y$, Equation~\eqref{eq:welch-df} gives
+\[
+\nu = \frac{(0.012725)^2}{(0.006181^2 + 0.006544^2)/4} = \frac{1.619 \times 10^{-4}}{2.026 \times 10^{-5}} = 7.99,
+\]
+giving two-sided $p = 0.2452$ and critical value $t_{7.99,\,0.975} = 2.307$. The $95\%$ Welch $t$ interval is $0.1415 \pm 2.307 \times 0.1128 = [-0.1187, +0.4016]$ (width $0.520$~m), whereas \texttt{results/ada\_summary.json}'s percentile bootstrap interval is $[-0.0460, +0.3437]$ (width $0.390$~m, $25\%$ narrower).
+
+\textbf{Example 2: \texttt{1.5B} counterfactual best-so-far at 100 calls (unequal variances).}
+Here $x_{\text{hill}} = [0.1255, 0.0880, 0.1297, 0.2402, 0.1678]$ ($\bar{x} = 0.1502$, $s_x = 0.0577$) and $y_{\text{shuf}} = [0.0447, 0.2540, 0.5462, 0.1665, 0.0353]$ ($\bar{y} = 0.2093$, $s_y = 0.2090$). The variance of \texttt{shuffled} is $13\times$ larger than \texttt{hill}, so $\nu$ drops from $8$ to $4.61$ ($t_{4.61,\,0.975} = 2.633$). With $\operatorname{se} = 0.0970$ and $\Delta = -0.0591$, the Welch $t$ interval is $[-0.3149, +0.1967]$ (width $0.512$~m) against the bootstrap interval $[-0.2423, +0.0915]$ (width $0.334$~m, $35\%$ narrower). Figure~\ref{fig:boot-welch} overlays both intervals and distributions.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{coauthors/gemini/bootstrap_vs_welch.png}
+\caption{10{,}000-resample percentile bootstrap distribution ($n = 5$ per group) against the matched Welch $t$ density for \texttt{hill} minus \texttt{shuffled} best-so-far at 100 calls (\texttt{results/ada\_summary.json}). The $n = 5$ bootstrap shrinks variance by $0.8$ and misses the heavy $t$-tails, especially when unequal variances push degrees of freedom down to $\nu = 4.61$.}
+\label{fig:boot-welch}
+\end{figure}
+
+\subsection{Multiple testing across four cells: the Holm--Bonferroni adjustment}
+
+When testing $m = 4$ model-by-version cells simultaneously (for \texttt{last20\_mean}, the only positive signal in \texttt{docs/note.md}), each unadjusted $5\%$ test has a $5\%$ chance of a false positive, so the family-wise error rate across 4 tests under a joint null rises up to $1 - 0.95^4 \approx 18.5\%$. The \emph{Holm--Bonferroni} step-down procedure controls the family-wise error rate at $\alpha$ without assuming independence: sort the $m$ unadjusted $p$-values $p_{(1)} \le p_{(2)} \le \dots \le p_{(m)}$, and set
+\[
+p_{(k)}^{\text{Holm}} = \max_{1 \le j \le k} \min\bigl(1,\; (m - j + 1)\, p_{(j)}\bigr).
+\]
+
+Applying this to the four \texttt{last20\_mean} Welch $p$-values from \texttt{results/ada\_summary.json} (Table~\ref{tab:holm}):
+\begin{enumerate}
+\item \texttt{1.5B} natural: $p_{(1)} = 0.00537 \implies 4 \times 0.00537 = 0.0215$ (stays below $0.05$).
+\item \texttt{7B} natural: $p_{(2)} = 0.02619 \implies 3 \times 0.02619 = 0.0786$.
+\item \texttt{7B} counterfactual: $p_{(3)} = 0.03622 \implies 2 \times 0.03622 = 0.0724$, raised to $\max(0.0786, 0.0724) = 0.0786$ by monotonicity.
+\item \texttt{1.5B} counterfactual: $p_{(4)} = 0.04248 \implies 1 \times 0.04248 = 0.0425$, raised to $\max(0.0786, 0.0425) = 0.0786$.
+\end{enumerate}
+As added to \texttt{docs/journal/journal.tex} on 12 December 2026 after council round \texttt{journal-r1}, every unadjusted Welch $p$ is below $0.05$, while after Holm correction only \texttt{1.5B} natural remains below $0.05$.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Summary of Welch $t$-tests, percentile bootstrap 95\% CIs, Welch $t$ 95\% CIs, and Holm-adjusted $p$-values across all 4 cells (\texttt{results/ada\_summary.json}).}
+\label{tab:holm}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+metric & cell & diff (se) & boot 95\% CI & Welch $t$ 95\% CI & Welch $p$ ($\nu$) & Holm $p$ \\
+\midrule
+best at 100 & \texttt{1.5B} nat & $+0.141$ (0.113) & $[-0.046, +0.344]$ & $[-0.119, +0.402]$ & $0.245$ (7.99) & -- \\
+best at 100 & \texttt{1.5B} cf & $-0.059$ (0.097) & $[-0.242, +0.091]$ & $[-0.315, +0.197]$ & $0.571$ (4.61) & -- \\
+best at 100 & \texttt{7B} nat & $+0.238$ (0.161) & $[-0.063, +0.498]$ & $[-0.133, +0.610]$ & $0.177$ (7.95) & -- \\
+best at 100 & \texttt{7B} cf & $+0.003$ (0.047) & $[-0.069, +0.096]$ & $[-0.113, +0.120]$ & $0.946$ (5.84) & -- \\
+\midrule
+last-20 & \texttt{1.5B} nat & $+0.842$ (0.167) & $[+0.559, +1.132]$ & $[+0.397, +1.287]$ & $0.0054$ (4.45) & $0.022$ \\
+last-20 & \texttt{1.5B} cf & $+0.060$ (0.024) & $[+0.019, +0.101]$ & $[+0.003, +0.117]$ & $0.0425$ (6.52) & $0.079$ \\
+last-20 & \texttt{7B} nat & $+0.379$ (0.121) & $[+0.156, +0.576]$ & $[+0.067, +0.691]$ & $0.0262$ (4.97) & $0.079$ \\
+last-20 & \texttt{7B} cf & $+0.038$ (0.015) & $[+0.012, +0.064]$ & $[+0.003, +0.073]$ & $0.0362$ (7.21) & $0.079$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Worked example of the kill criterion on 7 December 2026}
+
+Under \texttt{docs/plan.md}, the kill criterion stops the project if CMA-ES matches or beats every LLM arm in both versions at equal calls. In \texttt{scripts/analyze.py}, this check compares raw cell means (\texttt{c >= x}) against the frozen tuned CMA-ES reference from \texttt{results/baselines\_20seeds.json} ($0.7495$~m natural, $0.2810$~m counterfactual, $n = 20$):
+\begin{itemize}
+\item For the \texttt{7B} 4-bit model, tuned CMA-ES beats every arm in both versions: in natural, tuned CMA-ES ($0.7495$~m) beats \texttt{hill} ($0.5990$~m), \texttt{shuffled} ($0.3607$~m), and \texttt{iid} ($0.3033$~m); in counterfactual, tuned CMA-ES ($0.2810$~m) beats \texttt{hill} ($0.2584$~m, Welch $t = -0.474$, $p = 0.652$), \texttt{shuffled} ($0.2550$~m), and \texttt{iid} ($0.1778$~m).
+\item For the \texttt{1.5B} model, only natural \texttt{hill} ($0.9058$~m) exceeds tuned CMA-ES ($0.7495$~m, Welch $t = 1.807$, $p = 0.122$). In counterfactual, tuned CMA-ES beats every \texttt{1.5B} arm, and \texttt{1.5B} counterfactual \texttt{hill} ($0.1502$~m) falls below uniform random ($0.2432$~m, Welch $t = -3.086$, $p = 0.017$).
+\end{itemize}
+Meanwhile, default CMA-ES ($\sigma_0 = 0.3, \lambda = 11$; $0.6956$~m natural, $0.2442$~m counterfactual) fails the H1 sanity check against random ($0.2432$~m) on counterfactual at 100 calls and does not trigger the kill criterion for either model.
+
+%% =====================================================================
+\chapter{Distances in the 14-D unit cube and the 12 December exploration check}\label{ch:gemini-cube}
+Written by gemini on 13 December 2026.
+
+On 12 December 2026 (five days after the project stopped on 7 December), the lead added \texttt{scripts/explore\_check.py} to test whether the \texttt{hill} arm stops exploring and collapses onto its best design so far. This chapter derives the geometry of distances in 14 dimensions, walks through the script's calculations on stored state files, and summarizes the diagnostic checks from council round \texttt{journal-r1}.
+
+%% =====================================================================
+\section{First principles: Euclidean distance in the 14-D unit cube}
+\dated{12 December 2026}
+
+To compare designs on equal footing across the natural and counterfactual views, \texttt{scripts/explore\_check.py} maps every stored proposal $\mathbf{s}_i$ from its shown box $[a_k, b_k]$ into the 14-dimensional unit cube $[0, 1]^{14}$:
+\[
+z_{i,k} = \frac{s_{i,k} - a_k}{b_k - a_k} \in [0, 1], \qquad k = 1, \dots, 14.
+\]
+The \emph{Euclidean distance} between two designs $\mathbf{u}, \mathbf{v} \in [0, 1]^{14}$ is
+\[
+\|\mathbf{u} - \mathbf{v}\|_2 = \sqrt{\sum_{k=1}^{14} (u_k - v_k)^2}.
+\]
+In 2 or 3 dimensions, two random points in a unit square or cube look close. In 14 dimensions, distances concentrate much higher because 14 independent squared differences add up:
+\begin{enumerate}
+\item \textbf{Maximum distance}: opposite corners $(0, \dots, 0)$ and $(1, \dots, 1)$ lie at distance $\sqrt{14} = 3.7417$.
+\item \textbf{Two independent uniform points}: let $U_k, V_k \stackrel{\text{i.i.d.}}{\sim} \text{Uniform}(0, 1)$. Each coordinate has mean $\frac{1}{2}$ and variance $\operatorname{Var}(U_k) = \frac{1}{12}$. Since $U_k$ and $V_k$ are independent,
+\[
+\mathbb{E}\bigl[(U_k - V_k)^2\bigr] = \operatorname{Var}(U_k - V_k) = \operatorname{Var}(U_k) + \operatorname{Var}(V_k) = \frac{1}{12} + \frac{1}{12} = \frac{1}{6}.
+\]
+Summing across $14$ independent coordinates gives the exact expected squared distance:
+\[
+\mathbb{E}\bigl[\|\mathbf{U} - \mathbf{V}\|_2^2\bigr] = \frac{14}{6} = \frac{7}{3} \approx 2.3333.
+\]
+Because the square root function $g(t) = \sqrt{t}$ is strictly concave, \emph{Jensen's inequality} ($\mathbb{E}[\sqrt{X}] < \sqrt{\mathbb{E}[X]}$ for non-constant positive $X$) implies that the mean Euclidean distance is strictly below $\sqrt{7/3} = 1.5275$. Evaluating $5{,}000$ independent pairs in \texttt{scripts/explore\_check.py} gives the reference mean $1.506$ (\texttt{results/explore\_check.md}).
+\item \textbf{Corner points (what clipping does)}: suppose instead that coordinates are pushed onto the boundaries $\{0, 1\}$ with equal probability $0.5$ each, as happens when an out-of-range LLM proposal is clipped by \texttt{parse()} in \texttt{src/simpriors/llm.py}. Then $\operatorname{Var}(C_k) = \frac{1}{4}$, so $\mathbb{E}[(C_{1,k} - C_{2,k})^2] = \frac{1}{4} + \frac{1}{4} = \frac{1}{2}$, and
+\[
+\mathbb{E}\bigl[\|\mathbf{C}_1 - \mathbf{C}_2\|_2^2\bigr] = \frac{14}{2} = 7, \qquad \sqrt{7} \approx 2.6458
+\]
+(Monte Carlo over $5{,}000$ pairs on $\{0, 1\}^{14}$ gives mean distance $2.617$, Figure~\ref{fig:cube-explore}). Thus distances above $1.506$ do not indicate better interior exploration; they indicate proposals hitting the walls and corners of the box.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{coauthors/gemini/cube_geometry_explore.png}
+\caption{Left: empirical Euclidean distance distributions for $5{,}000$ pairs of uniform interior points in $[0,1]^{14}$ (mean $1.506$) versus uniform corners $\{0,1\}^{14}$ (mean $2.617$), with \texttt{7B} natural \texttt{hill} ($0.238$) and \texttt{1.5B} counterfactual \texttt{iid} ($1.751$) marked. Right: mean distance to true incumbent vs mean pairwise spread over calls 81 to 100 across all 12 cells (\texttt{results/explore\_check.md}).}
+\label{fig:cube-explore}
+\end{figure}
+
+%% =====================================================================
+\section{Definitions and worked example on stored proposals}
+\dated{12 December 2026}
+
+For each run ($100$ calls, indices $i = 0, \dots, 99$), \texttt{scripts/explore\_check.py} computes three quantities over the last 20 proposals ($L = \{80, 81, \dots, 99\}$, i.e.\ calls 81 to 100):
+\begin{align*}
+\text{dist\_inc} &= \frac{1}{20} \sum_{i=80}^{99} \|\mathbf{z}_i - \mathbf{z}_{\arg\max_{j < i} f_j}\|_2, \\
+\text{spread} &= \frac{1}{\binom{20}{2}} \sum_{80 \le i < j \le 99} \|\mathbf{z}_i - \mathbf{z}_j\|_2 = \frac{1}{190}\sum_{80 \le i < j \le 99} \|\mathbf{z}_i - \mathbf{z}_j\|_2, \\
+\text{new\_best} &= \sum_{i=20}^{99} \mathbb{I}\!\left[B_{i+1} > B_i\right] \quad (\text{number of calls after call 20 that raise best-so-far}).
+\end{align*}
+
+\textbf{Worked example (\texttt{7B} counterfactual \texttt{hill}, seed $0$, \texttt{context/results/results/\allowbreak llm\_ada\_7b\_\allowbreak counterfactual\_iid\_hill.state.json}).}
+At call $20$ (index $19$), this run had already reached a best-so-far of $0.1772$~m at index $17$ (call $18$). Over calls $81$ to $100$:
+\begin{itemize}
+\item From index $80$ to $92$, the true incumbent remained index $17$; the first three distances $\|\mathbf{z}_i - \mathbf{z}_{17}\|_2$ for $i = 80, 81, 82$ were $0.2644$, $0.2484$, and $0.2675$.
+\item At index $92$ (call $93$), a proposal set a new best of $0.2522$~m, switching the incumbent to index $92$ for indices $93$ to $99$ and giving $\text{new\_best} = 1$ after call $20$.
+\item Averaging all 20 distances to the running incumbent gives $\text{dist\_inc} = 0.2243$; averaging all $190$ pairwise distances among $\mathbf{z}_{80}, \dots, \mathbf{z}_{99}$ gives $\text{spread} = 0.2069$.
+\end{itemize}
+
+Averaging across all 5 seeds per cell gives Table~\ref{tab:explore-full} (matching \texttt{results/explore\_check.md} exactly). Notice that \texttt{hill} has the smallest distance to incumbent ($0.238$ to $0.406$) and the lowest pairwise spread ($0.215$ to $0.481$) in \emph{all four} model-by-version cells (correcting \texttt{docs/note.md}, which wrote ``three of the four cells'').
+
+%% =====================================================================
+\section{Diagnostic checks and caveats from council round journal-r1}
+\dated{12 to 13 December 2026}
+
+In council round \texttt{journal-r1} (\texttt{context/council/20261212-234307-journal-r1/}) and verification directly on \texttt{context/results/results/llm\_ada\_*.state.json} on 13 December 2026, four measurement caveats in \texttt{scripts/explore\_check.py} were quantified (Table~\ref{tab:explore-full}):
+
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}lllccccccc@{}}
+\caption{Exploration check (\texttt{results/explore\_check.md}) alongside diagnostic quantities computed directly from \texttt{context/results/results/llm\_ada\_*.state.json} (5-seed means): \texttt{d\_rep} uses $\arg\max(\text{reported})$, \texttt{b@20} is best-so-far at call 20, and \texttt{bhit} is the fraction of all 1{,}400 coordinates per run sitting at $0$ or $1$.}\label{tab:explore-full}\\
+\toprule
+model & version & arm & \texttt{dist\_inc} & \texttt{d\_rep} & \texttt{spread} & \texttt{new\_best} & \texttt{b@20} & \texttt{b@100} & \texttt{bhit} \\
+\midrule
+\endfirsthead
+\toprule
+model & version & arm & \texttt{dist\_inc} & \texttt{d\_rep} & \texttt{spread} & \texttt{new\_best} & \texttt{b@20} & \texttt{b@100} & \texttt{bhit} \\
+\midrule
+\endhead
+\texttt{1.5B} & cf & \texttt{hill} & 0.396 & 0.396 & 0.481 & 2.8 & 0.055 & 0.150 & 0.518 \\
+\texttt{1.5B} & cf & \texttt{iid} & 1.751 & 1.751 & 1.970 & 1.2 & 0.163 & 0.270 & 0.393 \\
+\texttt{1.5B} & cf & \texttt{shuffled} & 1.546 & 1.006 & 0.570 & 2.4 & 0.045 & 0.209 & 0.567 \\
+\midrule
+\texttt{1.5B} & nat & \texttt{hill} & 0.406 & 0.406 & 0.318 & 5.4 & 0.548 & 0.906 & 0.209 \\
+\texttt{1.5B} & nat & \texttt{iid} & 0.878 & 0.878 & 0.825 & 1.2 & 0.427 & 0.573 & 0.079 \\
+\texttt{1.5B} & nat & \texttt{shuffled} & 0.597 & 0.724 & 0.533 & 1.2 & 0.607 & 0.764 & 0.108 \\
+\midrule
+\texttt{7B} & cf & \texttt{hill} & 0.293 & 0.293 & 0.215 & 0.6 & 0.239 & 0.258 & 0.009 \\
+\texttt{7B} & cf & \texttt{iid} & 0.506 & 0.506 & 0.444 & 1.6 & 0.106 & 0.178 & 0.000 \\
+\texttt{7B} & cf & \texttt{shuffled} & 0.602 & 0.480 & 0.387 & 0.6 & 0.222 & 0.255 & 0.030 \\
+\midrule
+\texttt{7B} & nat & \texttt{hill} & 0.238 & 0.238 & 0.224 & 5.2 & 0.369 & 0.599 & 0.037 \\
+\texttt{7B} & nat & \texttt{iid} & 0.658 & 0.658 & 0.638 & 2.8 & 0.102 & 0.303 & 0.047 \\
+\texttt{7B} & nat & \texttt{shuffled} & 0.568 & 0.403 & 0.344 & 2.4 & 0.201 & 0.361 & 0.013 \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\begin{enumerate}
+\item \textbf{Wrong incumbent for \texttt{shuffled}}: \texttt{scripts/explore\_check.py} measures distance to $\arg\max(\text{true})$, a design the \texttt{shuffled} arm never saw as best. Measuring distance to $\arg\max(\text{reported})$ (using the final stored permutation, \texttt{d\_rep} in Table~\ref{tab:explore-full}) cuts \texttt{shuffled}'s distance from $1.546$ to $1.006$ in \texttt{1.5B} counterfactual, from $0.602$ to $0.480$ in \texttt{7B} counterfactual, and from $0.568$ to $0.403$ in \texttt{7B} natural (rising only in \texttt{1.5B} natural, $0.597$ to $0.724$). Even with \texttt{d\_rep}, \texttt{hill} remains closest to its incumbent in all four cells, and \texttt{shuffled}'s tight spread ($0.344$ to $0.570$, far below \texttt{iid}'s $0.444$ to $1.970$) confirms that \texttt{shuffled} also clusters around its prompt examples.
+\item \textbf{Heavy box clipping in \texttt{1.5B} counterfactual}: computing the exact fraction of coordinates sitting on a boundary ($z_{i,k} = 0$ or $z_{i,k} = 1$, column \texttt{bhit}) shows $39.3\%$ (\texttt{iid}), $51.8\%$ (\texttt{hill}), and $56.7\%$ (\texttt{shuffled}) in \texttt{1.5B} counterfactual, compared with $0.0\%$ to $4.7\%$ across all \texttt{7B} cells. Thus \texttt{1.5B} counterfactual \texttt{iid}'s distance $1.751$ and spread $1.970$ reflect out-of-range proposals clipped to box edges and corners, and \texttt{1.5B} counterfactual \texttt{hill} spends over half of its coordinates pinned to boundaries.
+\item \textbf{Call-20 baseline affects \texttt{new\_best}}: \texttt{7B} counterfactual \texttt{hill} had already reached $0.239$~m by call $20$ (against \texttt{iid} $0.106$~m), leaving less headroom to set new bests later ($0.6$ vs $1.6$); meanwhile \texttt{1.5B} counterfactual \texttt{hill} started at only $0.055$~m at call $20$ and gained $+0.096$~m afterward without catching \texttt{iid} ($0.270$~m).
+\item \textbf{Same-round lookahead is negligible}: computing the incumbent only up to the start of each 5-proposal batch ($i - (i \bmod 5)$) changes \texttt{dist\_inc} by at most $0.023$ (\texttt{1.5B} counterfactual \texttt{iid}: $1.751$ to $1.774$).
+\end{enumerate}
+
+Taken together with the \texttt{last20\_mean} results in Chapter~\ref{ch:gemini-stats}, the mathematical picture is consistent: real scores pull proposals toward the incumbent in $[0, 1]^{14}$ and raise average proposal quality slightly near the end of a run, but on the counterfactual task that local cluster sits in a mediocre region and does not beat broader random or CMA-ES search within 100 calls.
