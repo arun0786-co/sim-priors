@@ -132,6 +132,8 @@ when & what changed \\
 2026-12-07 15:27 & decision: stop. Kill criterion met for the 7B with frozen tuned CMA-ES. \\
 2026-12-12 19:44 & result: exploration check, hill proposals sit close to the incumbent (\texttt{results/explore\_check.md}). \\
 2026-12-12 & journal written (this file). \\
+2026-12-12 & council journal-r1: Gemini answered, the local model timed out; 14 points checked (Chapter~\ref{ch:council}). \\
+2026-12-12 & journal fixes from the council: shuffled-arm description, bootstrap caveat, Spearman tie and time step recheck, exploration-check caveats (clipping, incumbent, call-20 start), Holm note on the last-20 signal. \\
 \bottomrule
 \end{longtable}
 
@@ -631,7 +633,39 @@ This journal was written from the committed files listed in Chapter~1 and the gi
 \dated{every council round, with who said what, how each point was checked and what was decided}
 %% outside models: Gemini (antigravity cli) and a small local model (qwen3.5 4B, runs on this machine)
 
-No round has run yet.
+\section{Round journal-r1: the exploration check, the main claims and the plan}
+\dated{2026-12-12 23:43 to 2026-12-13 00:10}
+
+\textbf{What was asked.} One brief went to Gemini and the local model: the project's main claims, the newest result (the exploration check), and the plan if revived, with six questions (is the exploration check computed correctly; does the note match its table; are the statistics adequate; is the Spearman check sound; factual errors against the code; is next step 3 the right one). Attached: \path{results/explore_check.md}, \path{scripts/explore_check.py}, \path{docs/note.md}, \path{docs/plan.md}, \path{scripts/analyze.py}, \path{src/simpriors/llm.py}, \path{results/transfer.json}. Answers and the full check table are in \path{.bridge/council/20261212-234307-journal-r1/}.
+
+\textbf{Who answered.} Gemini answered with eight points. The local model failed: the request to it timed out (\texttt{TimeoutError: timed out}) while council rounds from other projects were queued on the same local model, so it gave no answer.
+
+\textbf{How the points were checked.} Each point was checked against the code, the result files, or a scratch computation on the stored state files (scripts in the session scratchpad, not in the repository). Rerunning the transfer check took about 80 s of CPU; everything else read existing files.
+
+\begin{longtable}{@{}p{0.4\linewidth}p{0.36\linewidth}p{0.16\linewidth}@{}}
+\toprule
+Gemini's point & check & verdict \\
+\midrule
+\endhead
+the note says hill's spread is lowest in three of four cells; the table has all four & \path{results/explore_check.md} rows & confirmed \\
+the note's description of the shuffled arm is wrong: it shows 8 random own designs with the top 8 scores & \texttt{\_record} and \texttt{hill\_prompt} in \path{src/simpriors/llm.py} & confirmed \\
+for shuffled the incumbent should be the best reported design & recheck: shuffled distances change (for example 1.546 to 1.006, 1.5B counterfactual); hill stays closest & confirmed, reading holds \\
+same-round lookahead in the incumbent & incumbent at round start: change at most 0.023 & confirmed, immaterial \\
+clipping inflates distances & share of values on a bound 0.39 to 0.57 in 1.5B counterfactual, at most 0.047 for the 7B & confirmed \\
+new-best counts ignore the call-20 start & 7B counterfactual best at 20: hill 0.239, iid 0.106 & confirmed \\
+percentile bootstrap too narrow at 5 seeds & Welch $t$ interval $[-0.119, +0.401]$ vs bootstrap $[-0.046, +0.344]$ & confirmed \\
+last-20 signal weaker with $t$ intervals and multiplicity & unadjusted Welch $p$ 0.005 to 0.043; Holm leaves only 1.5B natural below 0.05 & partly confirmed \\
+Spearman broken by argsort ties & average ranks: 0.0077 vs 0.0046 & rejected \\
+Spearman measured at the old time step & at dt 0.0005: 0.049 & confirmed, conclusion unchanged \\
+h1 fails at 100 calls in counterfactual for default CMA-ES & 0.244 vs 0.243 & confirmed (already in this journal) \\
+kill verdict rests on a reference not in the plan, a point-estimate test and a 4-bit 7B & facts true; \path{docs/note.md} lists these limits & unsure \\
+default population for 14 parameters is 11, not 12 & pycma 4.6.0 returns 11 & confirmed \\
+next step 3 is confounded; first compare hill with a plain local search from the same 20 starts & reasoning only & unsure \\
+\bottomrule
+\end{longtable}
+
+\textbf{What was decided.} The journal was corrected where a confirmed point touched it: the shuffled arm's description, the bootstrap caveat, the Spearman note, the exploration-check caveats and the last-20 multiplicity note (all marked ``note added 2026-12-12''). Code, results and the other documents were not changed. Four confirmed points need the lead outside the journal: the ``three of the four cells'' sentence and the shuffled-arm wording in \path{docs/note.md}, the ``default 12'' population in \path{docs/results.md} (line 166), and saying in the note that Spearman 0.005 was measured at dt 0.002. If the project is revived, Gemini's cheaper control (hill against a plain local search from the same 20 starting designs) and an fp16 7B run would settle the two open points.
+
 
 \part{Chapters co-written by Gemini}\label{part:cowritten}
 \IfFileExists{coauthors/gemini/chapters.tex}{\input{coauthors/gemini/chapters}}{\chapter{Gemini's chapters}In preparation.}
