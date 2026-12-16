@@ -64,6 +64,14 @@ on ada (jobs/*.sh, submitted with `ada-connect submit --push jobs/<script>.sh <a
 | `docs/results.md` | what ran, numbers, what did not run |
 | `results/` | small result json files |
 
+## open problems
+
+anyone is welcome to pick these up. the closing note (docs/note.md, "what would revive it") has details.
+
+- real feedback raises the mean score of late proposals in every cell but never the best design found. the 2026-12-12 addendum shows the hill arm collapses onto its incumbent. a longer budget (500 calls or more), or a task where small steps from the incumbent pay off, would show whether that signal ever turns into a better best design.
+- the mlx pilot's +0.19 m counterfactual gap did not reproduce with transformers on cuda. rerunning the 1.5b arms on mlx with 5 or more seeds would show whether the sampler, not the model, made the difference.
+- a stronger model whose counterfactual hill beats tuned cma-es at matched calls would revive the main question.
+
 ## status
 
 stopped at pilot scale after the ada runs (2026-12-06): 1.5b and 7b 4-bit, 5 seeds, 100 calls, against random, cma-es and frozen tuned cma-es at 20 seeds. verdict and reasons above and in `docs/note.md`. what would revive it is listed at the end of the note.
